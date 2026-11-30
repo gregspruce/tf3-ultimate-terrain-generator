@@ -39,6 +39,7 @@ local rivers = require(P .. "rivers.lua")
 local landform = require(P .. "landform.lua")
 local detail = require(P .. "detail.lua")
 local geology = require(P .. "geology.lua")
+local rockerosion = require(P .. "rockerosion.lua")
 local report = require(P .. "report.lua")
 
 local M = {}
@@ -72,6 +73,7 @@ M.TUNE = {
 	{ key = "hillHeight", max = 2, group = "Landscape" }, -- height of the hills (landform.HILL_AMP)
 	{ key = "detail", max = 2, group = "Landscape" },     -- surface detail on hills and slopes (detail.DETAIL_AMP)
 	{ key = "gullies", max = 2, group = "Rock and erosion" },    -- erosion: spurs and gullies down the slopes (gullies.K1, K2)
+	{ key = "rockErosion", max = 2, group = "Rock and erosion", needs = "geology" }, -- water and rockfall on steep rock (rockerosion.lua)
 	{ key = "geology", max = 2, group = "Rock and erosion", needs = "geology" }, -- rock hardness: bands along the range, inclusions (geology.lua)
 	{ key = "rockSteps", max = 2, group = "Rock and erosion", needs = "geology" }, -- rock walls where hard rock lies above softer rock (detail.lua)
 	{ key = "strata", max = 2, group = "Rock and erosion", needs = "geology" }, -- rock beds: hard beds stand as walls, soft beds weather back (detail.lua)
@@ -173,6 +175,10 @@ function M.run(settings, map, hooks)
 
 	ctx.note("Adding surface detail and gullies")
 	local H, walls = detail.upsample(lf.h, g, Wf, Hf, lf.kind, s, shape.preset, s.seed, ctx, lf.rough, lf.steps, lf.K, nil, lf.strata, lf.strataSl, shape.phi)
+	if lf.strata then
+		ctx.note("Weathering the rock")
+		rockerosion.run(H, Wf, Hf, lf.strata, shape.K, g, s, s.seed, ctx)
+	end
 	ctx.note("Piling up the scree")
 	detail.talus(H, Wf, Hf, walls, s.tune.talus, ctx)
 	stage("detail")
