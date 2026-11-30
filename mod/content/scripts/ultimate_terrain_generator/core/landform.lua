@@ -163,6 +163,10 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 	local relief = settings.relief
 	local preset = shape.preset
 	local mExp = M.M_EXP
+	-- rock hardness (geology.lua, PROTOTYPE M3a): hard rock keeps steeper channels and hillsides and allows steeper
+	-- walls, soft rock is cleared into wide, gentle valleys. gk(k, a, b): factor a (soft, K 0) .. a + b (hard, K 1)
+	local K, geo = shape.K, shape.geo or 0
+	local function gk(k, a, b) return K and 1 + geo * (a + b * K[k] - 1) or 1 end
 
 	-- 1a. channels: stream-power profile along the drainage tree wherever A >= CHANNEL_AREA. Every channel node
 	--     (and every land node on the coast) becomes a seed for the hillslopes.
@@ -187,7 +191,7 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 			if water[c] then
 				raw[c], base[c] = 0, fpNode[c] or M.BEACH
 			else
-				local slope = U[c] * exp(-mExp * log(A[c] / 1e4))
+				local slope = U[c] * exp(-mExp * log(A[c] / 1e4)) * gk(c, 0.55, 0.9)
 				local step = hydrology.stepLength(f, g, c)
 				if r > 0 then
 					raw[c], base[c] = raw[r] + slope * step, base[r]
@@ -224,7 +228,7 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				-- channel changes
 				local dist = cost[k] + seeds.off[sId]
 				if hillShape ~= 1 and dist > 0 then dist = M.HILL_D0 * exp(hillShape * log(dist / M.HILL_D0)) end
-				raw[k], base[k] = seeds.raw[sId] + M.HILL * U[k] * headSlope * dist, seeds.base[sId]
+				raw[k], base[k] = seeds.raw[sId] + M.HILL * U[k] * headSlope * dist * gk(k, 0.55, 0.9), seeds.base[sId]
 			end
 		end
 	end
@@ -324,7 +328,8 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				for i = 0, w - 1 do
 					local k = j * w + i + 1
 					if not sea[k] and not water[k] then
-						local v = H[k]
+						local v, l = H[k], gk(k, 0.6, 0.8)
+						local dO, dD = dO * l, dD * l
 						if i > 0 then v = min(v, H[k - 1] + dO) end
 						if j > 0 then
 							v = min(v, H[k - w] + dO)
@@ -340,7 +345,8 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				for i = w - 1, 0, -1 do
 					local k = j * w + i + 1
 					if not sea[k] and not water[k] then
-						local v = H[k]
+						local v, l = H[k], gk(k, 0.6, 0.8)
+						local dO, dD = dO * l, dD * l
 						if i < w - 1 then v = min(v, H[k + 1] + dO) end
 						if j < h - 1 then
 							v = min(v, H[k + w] + dO)
@@ -381,9 +387,11 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 					local hv = noise.fbm(hn, x / M.HILL_WL, y / M.HILL_WL, 4, 0.5)
 					-- a raised block (the patch edge is the hillside) with hills on top: coherent hill country rising
 					-- from the plains, as in vanilla, not lumpy noise
-					H[k] = H[k] + amp * m * (M.HILL_BLOCK + (1 - M.HILL_BLOCK) * max(0, min(1, 0.5 + 1.1 * hv)))
+					H[k] = H[k] + amp * m * (M.HILL_BLOCK + (1 - M.HILL_BLOCK) * max(0, min(1, 0.5 + 1.1 * hv))) * gk(k, 0.4, 1.2)
 					rough[k] = m
 				end
+				-- hard rock is rough (rock texture, gullies) outside the hill country too
+				if K then rough[k] = max(rough[k], min(1, geo * smoothstep(0.55, 0.9, K[k]))) end
 			end
 		end
 	end

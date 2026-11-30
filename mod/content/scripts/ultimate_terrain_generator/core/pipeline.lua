@@ -38,6 +38,7 @@ local hydrology = require(P .. "hydrology.lua")
 local rivers = require(P .. "rivers.lua")
 local landform = require(P .. "landform.lua")
 local detail = require(P .. "detail.lua")
+local geology = require(P .. "geology.lua")
 local report = require(P .. "report.lua")
 
 local M = {}
@@ -71,6 +72,7 @@ M.TUNE = {
 	{ key = "hillHeight", max = 2, group = "Landscape" }, -- height of the hills (landform.HILL_AMP)
 	{ key = "detail", max = 2, group = "Landscape" },     -- surface detail on hills and slopes (detail.DETAIL_AMP)
 	{ key = "gullies", max = 2, group = "Rock and erosion" },    -- erosion: spurs and gullies down the slopes (gullies.K1, K2)
+	{ key = "geology", max = 2, group = "Rock and erosion", needs = "geology" }, -- rock hardness: bands along the range, inclusions (geology.lua)
 	{ key = "coast", max = 2, group = "Water and coast" },      -- coast roughness (shapes.COAST_RAG)
 	{ key = "rivers", max = 2, group = "Water and coast" },     -- number of rivers (divides the drained area a river needs)
 	{ key = "lakes", max = 3, group = "Water and coast" },      -- number of lakes (landform.LAKES_PER_WATER)
@@ -135,6 +137,12 @@ function M.run(settings, map, hooks)
 
 	ctx.note("Raising the mountains")
 	local shape = shapes.build(s.mapType, g, s.seed, ctx, s.tune, s.side, s.sea)
+	-- rock hardness (geology.lua) only on map types that opt in (preset.geology: Mountain Range with Passes, the type
+	-- it was tuned on; other types got puddles from the steeper hard rock)
+	if s.tune.geology > 0 and shape.preset.geology then
+		ctx.note("Folding the rock layers")
+		shape.K, shape.geo = geology.build(shape, g, s.seed, ctx), s.tune.geology
+	end
 	stage("shape")
 
 	ctx.note("Finding where the water flows")
@@ -182,7 +190,7 @@ function M.run(settings, map, hooks)
 		heights = H, w = Wf, h = Hf, report = rep, paths = paths, lakes = lf.lakes, corridors = lf.corridors,
 		strait = shape.strait, lanes = shape.lanes, -- (Sea Strait only: its axis and the carved lane; tools measure them)
 		timings = timings, settings = s,
-		coarse = { g = g, h = lf.h, kind = lf.kind, A = A, B = shape.B, U = shape.U, water = water,
+		coarse = { g = g, h = lf.h, kind = lf.kind, A = A, B = shape.B, U = shape.U, K = shape.K, water = water,
 			orientation = shape.orientation },
 	}
 end
