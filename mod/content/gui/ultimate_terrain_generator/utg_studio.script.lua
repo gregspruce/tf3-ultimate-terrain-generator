@@ -350,6 +350,7 @@ local TUNE_LABELS = {
 	height = "Overall height", hills = "Hill country", hillHeight = "Hill height", detail = "Surface detail",
 	coast = "Coast roughness", rivers = "Rivers", lakes = "Lakes", meander = "River bends", valley = "Valley width",
 	gullies = "Erosion",
+	passCount = "Number of passes",
 }
 -- What each slider does on the map, in plain words for players new to terrain generation (owner 2026-10-13, REVIEW B2:
 -- "'Hill Country' and 'Hill Height' need at least a tooltip explaining what they do"). Each text follows the core's
@@ -373,6 +374,7 @@ local TUNE_TIPS = {
 	lakes = "How many lakes form along the rivers (up to 300 %). Lakes need natural hollows, so above 100 % a map may have no room for more; the Report then says so. 0 % gives no lakes apart from small oxbow lakes beside river bends.",
 	meander = "How much the rivers wind. 0 % gives almost straight rivers that follow the valley's gentle curve, easy to run a railway beside; raise it for wide, looping bends.",
 	valley = "How wide the flat valley floors along the rivers are. Wider valleys give more flat land beside the rivers for towns, stations and railways; at 0 % the valleys are narrow with steep sides.",
+	passCount = "How many passes cross the range (1 to 5; 2 as before). The passes are spread over the width of the map. Mountain Range with Passes and Alpine.",
 }
 -- The Terrain box's tooltip per climate (core/climate.lua profile key; a climate it does not know gets Temperate's, as
 -- profile() does). The map types and their heights are Temperate's in every climate (revision 4), but each climate paints
@@ -1668,10 +1670,13 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 			local tip = tipText and T(tipText) or nil
 			items[#items + 1] = styled("utg-field", H, {
 				label(TUNE_LABELS[key] or key, "utg-label-wide", tip),
-				builtin.Slider{ meta = { class = "utg-slider", tooltip = tip }, min = 0, max = maxPct, step = 5, pageStep = 25,
+				-- (a count slider, e.count: whole steps, shown as the count; the value is still a multiplier)
+				builtin.Slider{ meta = { class = "utg-slider", tooltip = tip }, min = e.count and math.floor(100 / e.count) or 0,
+					max = maxPct, step = e.count and math.floor(100 / e.count) or 5, pageStep = e.count and math.floor(100 / e.count) or 25,
 					value = st.tune[key], onValueChange = function(v) st.tune[key] = v; changed() end },
 				builtin.TextView{ meta = { class = "utg-value, font-scale-body" },
-					text = string.format("%d %%", st.tune[key]) },
+					text = e.count and string.format("%d", math.floor(st.tune[key] * e.count / 100 + 0.5))
+						or string.format("%d %%", st.tune[key]) },
 			})
 		end
 		end
