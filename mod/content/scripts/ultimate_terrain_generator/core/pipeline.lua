@@ -70,6 +70,7 @@ M.TUNE = {
 	{ key = "hills", max = 2, group = "Landscape" },      -- share of the land that is hill country (landform.HILL_COVER)
 	{ key = "hillHeight", max = 2, group = "Landscape" }, -- height of the hills (landform.HILL_AMP)
 	{ key = "detail", max = 2, group = "Landscape" },     -- surface detail on hills and slopes (detail.DETAIL_AMP)
+	{ key = "peaks", max = 2, group = "Landscape" }, -- sharper summits and crests (landform step 9; 0 = as before)
 	{ key = "gullies", max = 2, group = "Rock and erosion" },    -- erosion: spurs and gullies down the slopes (gullies.K1, K2)
 	{ key = "coast", max = 2, group = "Water and coast" },      -- coast roughness (shapes.COAST_RAG)
 	{ key = "rivers", max = 2, group = "Water and coast" },     -- number of rivers (divides the drained area a river needs)
