@@ -82,6 +82,8 @@ M.LAKES_PER_WATER = { 1, 3, 5 } -- Dry, Normal, Wet (times the map type's factor
 -- relief cap per Relief: mean slope from the coast inland (small land). Middle steps 2026-10-12 (REVIEW B13): set so
 -- Island Chain's 99th-percentile height steps evenly (0.075 / 0.1 / 0.14 left it at 0.20 / 0.42 / 0.71 of the way)
 M.LAND_SLOPE = { 0.05, 0.088, 0.125, 0.16, 0.18 }
+M.FORELAND_ROUGH = 0.7 -- surface detail on the raised foreland (share of the hill country's)
+M.FORELAND_TOP = 0.6 -- foreland ramp (preset.foreland): the range starts where the smoothed uplift reaches this share
 M.LIFT = 0.7       -- raised ground (plateaus) at lift 1, as a share of the Relief target height
 M.PASS_FLOOR = 140 -- metres: flat floor of a pass corridor (room for a road and a double track)
 M.PASS_CALM = 120  -- metres beyond the pass floor over which the fine detail returns
@@ -311,6 +313,49 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 		local amp = M.LIFT * target * (preset.lift or 1)
 		for k, l in pairs(shape.lift) do
 			if not sea[k] and not water[k] then H[k] = H[k] + amp * l end
+		end
+	end
+
+	-- 2c. foreland ramp (preset.foreland: share of the Relief target): the land between the rivers rises steadily
+	--     from the sea and the map edges towards the range, as the Alpine foreland does: dLow / (dLow + dRange), with the
+	--     distances to the sea or edge and to the range (where the smoothed uplift reaches FORELAND_TOP of its span).
+	--     Rivers stay at 0 m and cut valleys into it (slope limit below, river valleys in step 5), like the lift in 2b.
+	local foreland = (preset.foreland or 0) * (tune.foreland or 1)
+	local fore -- per node 0..1: how far up the ramp (the raised land gets surface detail: it was left glassy smooth)
+	if foreland > 0 then
+		fore = {}
+		for k = 1, n do fore[k] = 0 end
+		local us = {}
+		for k = 1, n do us[k] = U[k] end
+		for _ = 1, 3 do grid.blur(us, w, h, 8, nil, ctx) end
+		local lo, hi = math.huge, -math.huge
+		for k = 1, n do
+			if not sea[k] then lo, hi = min(lo, us[k]), max(hi, us[k]) end
+		end
+		local function seedsWhere(test)
+			local sd = { n = 0, x = {}, y = {}, off = {}, node = {} }
+			for k = 1, n do
+				if test(k) then
+					local id = sd.n + 1
+					sd.n, sd.node[id], sd.off[id] = id, k, 0
+					sd.x[id], sd.y[id] = ((k - 1) % w) * cell, floor((k - 1) / w) * cell
+				end
+			end
+			return sd
+		end
+		local top = lo + M.FORELAND_TOP * (hi - lo)
+		local _, dRange = grid.nearestSeed(w, h, cell, seedsWhere(function(k) return not sea[k] and us[k] >= top end), nil, ctx)
+		local _, dLow = grid.nearestSeed(w, h, cell, seedsWhere(function(k)
+			local i, j = (k - 1) % w, floor((k - 1) / w)
+			return sea[k] or i == 0 or j == 0 or i == w - 1 or j == h - 1
+		end), nil, ctx)
+		local amp = foreland * target
+		for k = 1, n do
+			if not sea[k] and not water[k] then
+				local r = dLow[k] / max(dLow[k] + dRange[k], 1)
+				H[k] = H[k] + amp * r * r * (3 - 2 * r)
+				fore[k] = r * r * (3 - 2 * r)
+			end
 		end
 	end
 
@@ -958,6 +1003,7 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				local gy = (H[k + (j < h - 1 and w or 0)] - H[k - (j > 0 and w or 0)]) / cell
 				local sl = sqrt(gx * gx + gy * gy) * 0.5
 				local r = max(rough[k], smoothstep(0.04, 0.2, sl))
+				if fore then r = max(r, M.FORELAND_ROUGH * fore[k]) end
 				if calm then r = r * calm[k] end
 				rough[k] = r
 			else
