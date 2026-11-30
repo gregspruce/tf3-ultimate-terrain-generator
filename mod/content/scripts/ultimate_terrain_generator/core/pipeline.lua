@@ -74,6 +74,7 @@ M.TUNE = {
 	{ key = "gullies", max = 2, group = "Rock and erosion" },    -- erosion: spurs and gullies down the slopes (gullies.K1, K2)
 	{ key = "geology", max = 2, group = "Rock and erosion", needs = "geology" }, -- rock hardness: bands along the range, inclusions (geology.lua)
 	{ key = "rockSteps", max = 2, group = "Rock and erosion", needs = "geology" }, -- rock walls where hard rock lies above softer rock (detail.lua)
+	{ key = "strata", max = 2, group = "Rock and erosion", needs = "geology" }, -- rock beds: hard beds stand as walls, soft beds weather back (detail.lua)
 	{ key = "talus", max = 2, group = "Rock and erosion", needs = "geology" }, -- scree cones below the rock walls (detail.talus)
 	{ key = "coast", max = 2, group = "Water and coast" },      -- coast roughness (shapes.COAST_RAG)
 	{ key = "rivers", max = 2, group = "Water and coast" },     -- number of rivers (divides the drained area a river needs)
@@ -143,7 +144,8 @@ function M.run(settings, map, hooks)
 	-- it was tuned on; other types got puddles from the steeper hard rock)
 	if s.tune.geology > 0 and shape.preset.geology then
 		ctx.note("Folding the rock layers")
-		shape.K, shape.geo = geology.build(shape, g, s.seed, ctx), s.tune.geology
+		shape.K, shape.phi = geology.build(shape, g, s.seed, ctx)
+		shape.geo = s.tune.geology
 	end
 	stage("shape")
 
@@ -170,7 +172,7 @@ function M.run(settings, map, hooks)
 	stage("landform")
 
 	ctx.note("Adding surface detail and gullies")
-	local H, walls = detail.upsample(lf.h, g, Wf, Hf, lf.kind, s, shape.preset, s.seed, ctx, lf.rough, lf.steps, lf.K)
+	local H, walls = detail.upsample(lf.h, g, Wf, Hf, lf.kind, s, shape.preset, s.seed, ctx, lf.rough, lf.steps, lf.K, nil, lf.strata, lf.strataSl, shape.phi)
 	ctx.note("Piling up the scree")
 	detail.talus(H, Wf, Hf, walls, s.tune.talus, ctx)
 	stage("detail")

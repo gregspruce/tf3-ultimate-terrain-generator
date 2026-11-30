@@ -33,6 +33,16 @@ M.DETAIL_FROM, M.DETAIL_FULL = 3, 18  -- detail fades in between these heights (
 M.GUARD = 0.4                          -- minimum height of land squares (m)
 M.DETAIL_FLOOR = 0.5                   -- m: detail and gullies never take land that was above +3 m below this
 M.TILE = 256
+M.STRATA_FROM = -100   -- metres: rock layers from .. to (after dip and fold)
+M.STRATA_TO = 1500
+M.STRATA_T = { 15, 70, 25, 140 } -- metres: thickness of soft beds from .. to, hard beds from .. to
+M.STRATA_HARD_SHARE = 0.35 -- share of the beds that are hard
+M.STRATA_WALL = 2.5    -- slope of a hard bed's wall (68 degrees)
+M.STRATA_DIP = 0.04    -- m per m: tilt of the beds
+M.STRATA_FOLD = 60     -- metres: up and down of the beds by a slow fold
+M.STRATA_FOLD_WL = 2500
+M.STRATA_FACIES = 0.55 -- how much of a hard bed is hard along its run (higher: longer walls)
+M.STRATA_FACIES_WL = 4000-- metres: a hard bed changes along its run over this distance
 M.WALL_K = 0.55      -- rock walls: hardness of the boundary they stand on (hard rock above, softer below)
 M.WALL_EDGE = 0.025  -- hardness either side of WALL_K over which the wall rises (~10-20 m wide)
 M.WALL_BACK = 0.3    -- hardness beyond the wall over which its raise fades out uphill
@@ -48,7 +58,9 @@ end
 
 -- rough: coarse detail factor 0..1 (landform.lua: hill country and steep ground; 0 on plains and pass floors)
 -- steps: coarse rock-step strength 0..1 (landform.lua, from geology; nil = none)
-function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, steps, K)
+-- win (optional, tools only): { i0, i1, j0, j1 } 4 m nodes; only this window is computed (H holds nothing elsewhere)
+-- strata: coarse strength of the rock layers 0..1 (landform.lua, steep ground with geology; nil = none)
+function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, steps, K, win, strata, strataSl, phi)
 	local R = floor(g.cell / 4 + 0.5)
 	local wc, hcN = g.w, g.h
 	local W0, W1, W2, W3 = {}, {}, {}, {}
@@ -134,6 +146,53 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 		wcache[jt - 3] = nil
 		return r
 	end
+	--[[ Strata: the rock is a pile of beds (STRATA_*): their tops lie on a gently tilted, slowly folded surface, each bed
+	  has its own thickness and hardness, and a bed's hardness changes along it (facies), so a hard bed thins out and
+	  ends. On steep ground (strata strength) the base surface is reshaped bed by bed: a hard bed stands as a wall
+	  (STRATA_HARD times the hillside's slope), a soft bed lies back as a band (STRATA_SOFT); per pair of beds the
+	  average slope stays. The walls are as high as the hard beds are thick (tens to over a hundred metres). ]]
+	local tmpT = strata and rows(strata)
+	local tmpTS = strata and strataSl and rows(strataSl)
+	local tmpP = strata and phi and rows(phi)
+	local beds, bedAt
+	if strata then
+		local r = noise.rng(noise.derive(seed, "strata"))
+		beds = {}
+		local z = M.STRATA_FROM
+		while z < M.STRATA_TO do
+			local hard = r:next() < M.STRATA_HARD_SHARE
+			local t = hard and (M.STRATA_T[3] + (M.STRATA_T[4] - M.STRATA_T[3]) * r:next() ^ 1.5)
+				or (M.STRATA_T[1] + (M.STRATA_T[2] - M.STRATA_T[1]) * r:next())
+			beds[#beds + 1] = { z0 = z, z1 = z + t, hard = hard and (0.6 + 0.4 * r:next()) or 0, id = #beds + 1 }
+			z = z + t
+		end
+		-- lookup by metre
+		bedAt = {}
+		local b = 1
+		for m = 0, floor(M.STRATA_TO - M.STRATA_FROM) do
+			local zz = M.STRATA_FROM + m
+			while beds[b].z1 <= zz and b < #beds do b = b + 1 end
+			bedAt[m] = b
+		end
+	end
+	local dipA = noise.rng(noise.derive(seed, "stratadip")):next() * 2 * math.pi
+	local sdx, sdy = M.STRATA_DIP * math.cos(dipA), M.STRATA_DIP * math.sin(dipA)
+	local scache = {}
+	local function strataNoise(jt) -- per 16 m row: fold (m), facies field
+		local rr = scache[jt]
+		if rr then return rr end
+		rr = {}
+		local y = jt * 16
+		for it = 0, floor((Wf - 1) / 4) + 2 do
+			local x = it * 16
+			rr[2 * it + 1] = M.STRATA_FOLD * sn(x / M.STRATA_FOLD_WL + 3.3, y / M.STRATA_FOLD_WL - 8.1)
+			rr[2 * it + 2] = sn(x / M.STRATA_FACIES_WL - 21.7, y / M.STRATA_FACIES_WL + 4.4)
+		end
+		scache[jt] = rr
+		scache[jt - 3] = nil
+		return rr
+	end
+	local SF, Z0 = M.STRATA_FROM, M.STRATA_TO
 	-- coarse rows whose cubic reads any roughness; rows of plain, floodplain or sea get no detail and are skipped
 	local roughRow = {}
 	for jc = 0, hcN - 1 do
@@ -222,6 +281,12 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 			end
 		end
 		local useS = tmpS and tmpK and stepRow[jc]
+		local useT = tmpT ~= nil
+		local tA, tB
+		if useT then
+			local jt = floor(j / 4)
+			tA, tB = strataNoise(jt), strataNoise(jt + 1)
+		end
 		local jcw = jc * wc + 1
 		-- the wall's noise (wobble, height) on a 16 m grid, two rows kept and read bilinearly: the noise per 4 m node cost
 		-- most of the wall time
@@ -232,6 +297,44 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 		end
 		for i = 0, Wf - 1 do
 			local v = w0 * tmp[r0 + i] + w1 * tmp[r1 + i] + w2 * tmp[r2 + i] + w3 * tmp[r3 + i]
+			if useT and v > stepFrom then
+				local st = w0 * tmpT[r0 + i] + w1 * tmpT[r1 + i] + w2 * tmpT[r2 + i] + w3 * tmpT[r3 + i]
+				if st > 0.01 then
+					local it, fx = floor(i / 4), (i % 4) / 4
+					local fy = (j % 4) / 4
+					local p = 2 * it + 1
+					local fold = (tA[p] * (1 - fx) + tA[p + 2] * fx) * (1 - fy) + (tB[p] * (1 - fx) + tB[p + 2] * fx) * fy
+					local fac = (tA[p + 1] * (1 - fx) + tA[p + 3] * fx) * (1 - fy) + (tB[p + 1] * (1 - fx) + tB[p + 3] * fx) * fy
+					-- the beds' offset: folded up near the crest, flat in the foreland (geology phi), plus a slow wave
+					local off = fold + (tmpP and (w0 * tmpP[r0 + i] + w1 * tmpP[r1 + i] + w2 * tmpP[r2 + i] + w3 * tmpP[r3 + i])
+						or (i * 4 * sdx + j * 4 * sdy))
+					local u = v + off
+					if u > SF and u < Z0 - 1 then
+						local b = beds[bedAt[floor(u - SF)]]
+						if b.z1 <= u and beds[b.id + 1] then b = beds[b.id + 1] end
+						-- the pair: a hard bed and the bed below it (the wall stands on the softer bed's band)
+						local hb, lb
+						if b.hard > 0 then hb, lb = b, beds[b.id - 1] else hb, lb = beds[b.id + 1], b end
+						if hb and lb and hb.hard > 0 and lb.hard == 0 then
+							-- facies: the bed is hard only where its own noise says so (walls end along their run)
+							local hf = hb.hard * min(1, max(0, (fac + M.STRATA_FACIES - 0.35 * ((hb.id * 0.618) % 1)) * 3))
+							if hf > 0 then
+								local z0, z1, z2 = lb.z0, lb.z1, hb.z1
+								-- the wall rises at STRATA_WALL (an absolute slope: walls stand on gentle hillsides too); the soft
+								-- band below takes the rest of the pair's run. hf 0: unchanged (no seam)
+								local sb = max(0.03, w0 * tmpTS[r0 + i] + w1 * tmpTS[r1 + i] + w2 * tmpTS[r2 + i] + w3 * tmpTS[r3 + i])
+								local fw = min(0.95, ((z2 - z1) / M.STRATA_WALL) / ((z2 - z0) / sb)) -- the wall's share of the run
+								local fs0 = (z1 - z0) / (z2 - z0) -- the soft bed's share now
+								local fs = fs0 + (1 - fw - fs0) * hf
+								local t = (u - z0) / (z2 - z0) -- position along the pair, as the hillside has it now
+								local ul
+								if t < fs then ul = z0 + (z1 - z0) * t / fs else ul = z1 + (z2 - z1) * (t - fs) / (1 - fs) end
+								v = v + min(1, st) * (ul - u)
+							end
+						end
+					end
+				end
+			end
 			if useS and v > stepFrom and stepCell[jcw + col0[i]] then
 				local sv = w0 * tmpS[r0 + i] + w1 * tmpS[r1 + i] + w2 * tmpS[r2 + i] + w3 * tmpS[r3 + i]
 				if sv > 0.01 then

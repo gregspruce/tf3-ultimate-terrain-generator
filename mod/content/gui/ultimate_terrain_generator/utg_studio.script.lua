@@ -352,6 +352,7 @@ local TUNE_LABELS = {
 	gullies = "Erosion",
 	geology = "Rock layers",
 	rockSteps = "Rock walls",
+	strata = "Rock beds",
 	talus = "Scree",
 }
 -- What each slider does on the map, in plain words for players new to terrain generation (owner 2026-10-13, REVIEW B2:
@@ -378,6 +379,7 @@ local TUNE_TIPS = {
 	valley = "How wide the flat valley floors along the rivers are. Wider valleys give more flat land beside the rivers for towns, stations and railways; at 0 % the valleys are narrow with steep sides.",
 	geology = "Hard and soft rock in bands along the mountains. Hard rock stands as steep ribs, peaks and massifs; soft rock is worn down into wide, gentle valleys; the passes cross weaker rock. 0 % gives uniform rock (the map as before); raise it for a stronger contrast between ridges and valleys. Prototype.",
 	rockSteps = "Steep rock walls where a hard rock layer lies above softer rock on a mountainside, tens of metres high, running along the layer and breaking off; gullies cut through them. Needs Rock layers above 0 %. 0 % gives no walls; raise it for more and higher walls. Pass floors stay free. Prototype.",
+	strata = "Layers of rock on the steep slopes: hard beds stand as low walls and ledges, soft beds between them weather back, so the mountainsides show bands like real sedimentary rock. 0 % gives the walls alone. Mountain Range with Passes only.",
 	talus = "Slopes of fallen rock piled up at the foot of the rock walls, at the steep angle loose stones settle at. They soften the bottom of the walls into aprons. Needs Rock walls. 0 % gives bare walls down to the ground; raise it for scree reaching higher up the walls. Prototype.",
 }
 -- The Terrain box's tooltip per climate (core/climate.lua profile key; a climate it does not know gets Temperate's, as

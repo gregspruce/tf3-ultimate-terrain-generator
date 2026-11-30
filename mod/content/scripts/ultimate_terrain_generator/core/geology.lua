@@ -44,6 +44,8 @@ M.NEUTRAL = 0.75      -- share of the regional deviation from medium hardness ta
                       -- locally (ribs, valleys) but does not lower or raise whole regions
 M.POCKET_K = 0.45     -- pass pocket: weaker than the core, but not so soft that the col sinks below today's
 M.EDGE = 0.08          -- units: blend at a band border
+M.DIP_FORE = 0.02     -- strata: tilt of the beds in the foreland (m per m across the range: nearly flat)
+M.DIP_CORE = 0.25     -- ... near the crest (steeply folded beds: ribs across the hillsides)
 M.FAULTS = 3
 M.PLUTON_AREA = 200e6  -- m^2 of map per pluton
 M.LENS_AREA = 25e6     -- m^2 of map per hard lens
@@ -166,7 +168,7 @@ function M.build(shape, g, seed, ctx)
 		end
 	end
 	local _, dist = grid.nearestSeed(w, h, cell, seeds, nil, ctx)
-	local K = {}
+	local K, PHI = {}, {}
 	for k = 1, n do
 		if ctx and k % 4096 == 0 then ctx.tick() end
 		local x, y = ((k - 1) % w) * cell, floor((k - 1) / w) * cell
@@ -181,6 +183,10 @@ function M.build(shape, g, seed, ctx)
 		Kb = Kb + (hardness(coreCol, max(0, -b)) - Kb) * (1 - smoothstep(-0.1, 0.1, b))
 		Kb = Kb + M.WITHIN * noise.fbm(pw, x / M.WITHIN_WL, y / M.WITHIN_WL, 2, 0.5)
 		K[k] = M.HARD[1] + (Kb - M.HARD[1]) * smoothstep(M.FORELAND[1], M.FORELAND[2], tk)
+		-- strata (detail.lua): the beds' height offset. Near the crest the beds stand steep (folded up: the offset
+		-- grows quickly with the distance across the range), in the foreland they lie almost flat
+		local dip = M.DIP_FORE + (M.DIP_CORE - M.DIP_FORE) * smoothstep(0.25, 0.75, uc[k] / chi)
+		PHI[k] = dip * b * M.UNIT
 	end
 
 	-- inclusions: ellipses with a wobbly edge; along = band direction (across the uplift gradient)
@@ -251,7 +257,7 @@ function M.build(shape, g, seed, ctx)
 	grid.blur(reg, w, h, M.REGION, nil, ctx)
 	grid.blur(reg, w, h, M.REGION, nil, ctx)
 	for k = 1, n do K[k] = max(0, min(1, K[k] - M.NEUTRAL * (reg[k] - M.HARD[2]))) end
-	return K
+	return K, PHI
 end
 
 return M

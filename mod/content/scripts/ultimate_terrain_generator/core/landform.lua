@@ -959,6 +959,10 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 	-- rock steps strength per node (nil without geology or with tune.rockSteps 0)
 	local steps = K and geo * (tune.rockSteps or 1) > 0 and {} or nil
 	local stepAmp = steps and geo * (tune.rockSteps or 1)
+	-- rock beds strength per node (nil without rock steps or with tune.strata 0)
+	local strata = steps and (tune.strata or 1) > 0 and {} or nil
+	local strataAmp = strata and stepAmp * (tune.strata or 1)
+	local strataSl = strata and {} -- the coarse slope there (detail.lua sizes the walls by it)
 	-- roughness for detail.lua: hill country, steep ground (valley sides, mountains), never on pass floors
 	for j = 0, h - 1 do
 		if ctx then ctx.tick() end
@@ -982,7 +986,15 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 					if calm then st = st * calm[k] end
 					steps[k] = st
 				end
+				-- strata (detail.lua): rock layers show on steep ground, whichever way the hardness runs
+				if strata then
+					local sa = strataAmp * smoothstep(0.1, 0.3, sl)
+					if calm then sa = sa * calm[k] end
+					strata[k] = sa
+					strataSl[k] = sl
+				end
 			else
+				if strata then strata[k] = 0; strataSl[k] = 0 end
 				rough[k] = 0
 				if steps then steps[k] = 0 end
 			end
@@ -995,8 +1007,13 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 		-- pass floors and their calm band stay free (the blur spread walls onto a pass: 6.5 % instead of 4.5 %)
 		if calm then for k = 1, n do steps[k] = steps[k] * calm[k] end end
 	end
+	if strata then
+		grid.blur(strata, w, h, 1, function(k) return kind[k] ~= 0 end, ctx)
+		grid.blur(strataSl, w, h, 1, function(k) return kind[k] ~= 0 end, ctx)
+		if calm then for k = 1, n do strata[k] = strata[k] * calm[k] end end
+	end
 	return { h = H, kind = kind, lakes = lakes, corridors = corridors, rough = rough, sLimit = sLimit, reliefScale = s,
-		steps = steps, K = K, lakesWanted = want }
+		steps = steps, K = K, strata = strata, strataSl = strataSl, lakesWanted = want }
 end
 
 return M
