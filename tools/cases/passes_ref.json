@@ -1,0 +1,24 @@
+{
+  "_comment": "Example: Mountain Range with Passes, 24.6 km, sea west, Mountainous, Wet, with raised Overall height, Erosion and Valley width (a rugged alpine look).",
+  "sizeX": 24576,
+  "sizeY": 24576,
+  "settings": {
+    "mapType": "mountain_passes",
+    "relief": 5,
+    "water": 3,
+    "side": 4,
+    "seed": "11zc9z0a0z",
+    "tune": {
+      "height": 2.0,
+      "hills": 0.8,
+      "hillHeight": 0.45,
+      "detail": 1.5,
+      "gullies": 2.0,
+      "coast": 2.0,
+      "rivers": 1.0,
+      "lakes": 1.76,
+      "meander": 1.0,
+      "valley": 2.0
+    }
+  }
+}
