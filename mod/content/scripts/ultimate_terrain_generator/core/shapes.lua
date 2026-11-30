@@ -143,8 +143,8 @@ M.TYPES.delta_lowlands = {
 
 M.TYPES.mountain_passes = {
 	preset = { relief = 1.5, ships = 0, shelf = { slope = 0.025, max = 60 }, lakes = 0.6, rivers = 0.8, meander = 0.8,
-		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0 },
-	setup = function(cw, ch, r, seed)
+		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0, passes = true },
+	setup = function(cw, ch, r, seed, _, _, _, tune)
 		local s = {}
 		s.rg = curve(noise.perlin(noise.derive(seed, "range")), 3500, 3)
 		s.edge = noise.perlin(noise.derive(seed, "edge"))
@@ -158,7 +158,19 @@ M.TYPES.mountain_passes = {
 		-- along it from the col down both sides), from the foot on the sea side to the foot on the far side
 		s.passes = {}
 		s.corridors = {}
-		for idx, px in ipairs({ cw * r:range(0.22, 0.40), cw * r:range(0.60, 0.80) }) do
+		-- (the two draws are always taken, so the map is unchanged with 2 passes and every later number stays the same;
+		-- another count (Number of passes, tune.passCount: 2 x the slider) spreads the passes evenly over the width,
+		-- each jittered within its share by its own random stream)
+		local pxs = { cw * r:range(0.22, 0.40), cw * r:range(0.60, 0.80) }
+		local count = max(1, floor(2 * ((tune and tune.passCount) or 1) + 0.5))
+		if count ~= 2 then
+			local rp = noise.rng(noise.derive(seed, "passcount"))
+			pxs = {}
+			for i = 1, count do
+				pxs[i] = cw * (0.1 + 0.8 * (i - 1 + 0.25 + 0.5 * rp:next()) / count)
+			end
+		end
+		for idx, px in ipairs(pxs) do
 			local wig = curve(noise.perlin(noise.derive(seed, "pass" .. idx)), 2400, 3)
 			local at = function(Y) return px + 0.05 * cw * wig(Y) end
 			s.passes[idx] = at
@@ -282,10 +294,10 @@ M.TYPES.alpine = {
 	-- middle steps 232 / 255 / 300 and flatKeep 0.6 (2026-10-12, REVIEW B13): the 99th-percentile height and the flat land
 	-- step evenly (240 / 280 / 310 put the height at 0.37 / 0.70 / 0.90 of the way); Alpine's lowlands flatten easily
 	-- under the curved height scale (landform.RELIEF_BEND), so it takes 0.6 of it
-	preset = { relief = 1.5, reliefP99 = { 200, 232, 255, 300, 330 }, lift = 0.9, slope = 2.1, hills = 1.0, hillCover = 1.0,
+	preset = { passes = true, relief = 1.5, reliefP99 = { 200, 232, 255, 300, 330 }, lift = 0.9, slope = 2.1, hills = 1.0, hillCover = 1.0,
 		ships = 0, shelf = { slope = 0.025, max = 60 }, lakes = 0.6, rivers = 0.6, meander = 0.8, valley = 0.9, estuary = 900,
 		channels = 0.18, uplands = 0, flatKeep = 0.6 },
-	setup = function(cw, ch, r, seed, ragScale)
+	setup = function(cw, ch, r, seed, ragScale, _, _, tune)
 		local s = {}
 		s.rg = curve(noise.perlin(noise.derive(seed, "range")), 3500, 3)
 		s.edge = noise.perlin(noise.derive(seed, "edge"))
@@ -307,7 +319,19 @@ M.TYPES.alpine = {
 		-- to a tenth of the map width), since a 15 km route wandering only +-250 m read as a ruler-straight line.
 		s.passes = {}
 		s.corridors = {}
-		for idx, px in ipairs({ cw * r:range(0.22, 0.40), cw * r:range(0.60, 0.80) }) do
+		-- (the two draws are always taken, so the map is unchanged with 2 passes and every later number stays the same;
+		-- another count (Number of passes, tune.passCount: 2 x the slider) spreads the passes evenly over the width,
+		-- each jittered within its share by its own random stream)
+		local pxs = { cw * r:range(0.22, 0.40), cw * r:range(0.60, 0.80) }
+		local count = max(1, floor(2 * ((tune and tune.passCount) or 1) + 0.5))
+		if count ~= 2 then
+			local rp = noise.rng(noise.derive(seed, "passcount"))
+			pxs = {}
+			for i = 1, count do
+				pxs[i] = cw * (0.1 + 0.8 * (i - 1 + 0.25 + 0.5 * rp:next()) / count)
+			end
+		end
+		for idx, px in ipairs(pxs) do
 			local wig = curve(noise.perlin(noise.derive(seed, "pass" .. idx)), 4000, 3)
 			local at = function(Y) return px + 0.1 * cw * wig(Y) end
 			s.passes[idx] = at
@@ -1932,7 +1956,7 @@ function M.build(typeName, g, seed, ctx, tune, side, sea)
 	-- the ragged shore (Alpine's pass feet); the other types ignore it. Sea Strait also gets its variant (diagonal or
 	-- not) and the coarse cell (its narrows stay at least 5 cells wide); the other types ignore both.
 	local ragScale = noSea and 0 or (tune and tune.coast or 1)
-	local s = T.setup(cw, ch, r, seed, ragScale, variant, cell)
+	local s = T.setup(cw, ch, r, seed, ragScale, variant, cell, tune)
 	s.noSea = noSea
 	s.ragScale = ragScale
 	-- edges where every node is an outlet: the sea's edge on a map without sea (rivers leave the map anywhere along
