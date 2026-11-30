@@ -350,6 +350,7 @@ local TUNE_LABELS = {
 	height = "Overall height", hills = "Hill country", hillHeight = "Hill height", detail = "Surface detail",
 	coast = "Coast roughness", rivers = "Rivers", lakes = "Lakes", meander = "River bends", valley = "Valley width",
 	gullies = "Erosion",
+	foreland = "Foreland rise",
 }
 -- What each slider does on the map, in plain words for players new to terrain generation (owner 2026-10-13, REVIEW B2:
 -- "'Hill Country' and 'Hill Height' need at least a tooltip explaining what they do"). Each text follows the core's
@@ -373,6 +374,7 @@ local TUNE_TIPS = {
 	lakes = "How many lakes form along the rivers (up to 300 %). Lakes need natural hollows, so above 100 % a map may have no room for more; the Report then says so. 0 % gives no lakes apart from small oxbow lakes beside river bends.",
 	meander = "How much the rivers wind. 0 % gives almost straight rivers that follow the valley's gentle curve, easy to run a railway beside; raise it for wide, looping bends.",
 	valley = "How wide the flat valley floors along the rivers are. Wider valleys give more flat land beside the rivers for towns, stations and railways; at 0 % the valleys are narrow with steep sides.",
+	foreland = "How much the land between the rivers rises towards the mountains, so the foothills climb steadily from the coast and the map edges up to the range. The rivers stay low and cut valleys into it. 0 % keeps the foreland low and flat; raise it for higher foothills and taller mountains. Mountain Range with Passes only.",
 }
 -- The Terrain box's tooltip per climate (core/climate.lua profile key; a climate it does not know gets Temperate's, as
 -- profile() does). The map types and their heights are Temperate's in every climate (revision 4), but each climate paints
