@@ -956,6 +956,9 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 			end
 		end
 	end
+	-- rock steps strength per node (nil without geology or with tune.rockSteps 0)
+	local steps = K and geo * (tune.rockSteps or 1) > 0 and {} or nil
+	local stepAmp = steps and geo * (tune.rockSteps or 1)
 	-- roughness for detail.lua: hill country, steep ground (valley sides, mountains), never on pass floors
 	for j = 0, h - 1 do
 		if ctx then ctx.tick() end
@@ -968,13 +971,32 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				local r = max(rough[k], smoothstep(0.04, 0.2, sl))
 				if calm then r = r * calm[k] end
 				rough[k] = r
+				-- rock steps (detail.lua): hard rock on steep ground breaks into walls and ledges
+				if steps then
+					-- walls stand where hard rock lies uphill of softer rock: the hardness rises in the uphill direction
+					local kx = (K[k + (i < w - 1 and 1 or 0)] - K[k - (i > 0 and 1 or 0)]) / cell
+					local ky = (K[k + (j < h - 1 and w or 0)] - K[k - (j > 0 and w or 0)]) / cell
+					local kl = sqrt(kx * kx + ky * ky)
+					local up = (kl > 1e-6 and sl > 1e-6) and max(0, (kx * gx + ky * gy) / (kl * 2 * sl)) or 0
+					local st = stepAmp * smoothstep(0.08, 0.25, sl) * smoothstep(0.3, 0.7, up)
+					if calm then st = st * calm[k] end
+					steps[k] = st
+				end
 			else
 				rough[k] = 0
+				if steps then steps[k] = 0 end
 			end
 		end
 	end
+	-- walls fade out along their run instead of ending where the mask's coarse cell ends (straight cut-offs)
+	if steps then
+		grid.blur(steps, w, h, 2, function(k) return kind[k] ~= 0 end, ctx)
+		grid.blur(steps, w, h, 2, function(k) return kind[k] ~= 0 end, ctx)
+		-- pass floors and their calm band stay free (the blur spread walls onto a pass: 6.5 % instead of 4.5 %)
+		if calm then for k = 1, n do steps[k] = steps[k] * calm[k] end end
+	end
 	return { h = H, kind = kind, lakes = lakes, corridors = corridors, rough = rough, sLimit = sLimit, reliefScale = s,
-		lakesWanted = want }
+		steps = steps, K = K, lakesWanted = want }
 end
 
 return M
