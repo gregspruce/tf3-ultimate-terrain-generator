@@ -61,7 +61,10 @@ local climates = require(CORE .. "climate.lua")
 local eg = require "ultimate_terrain_generator::/scripts/ultimate_terrain_generator/studio/engine_generators.lua"
 
 local PREFIX = "[UTG] "
-local FRAME_BUDGET = 0.025 -- seconds of terrain work per frame while generating
+-- seconds of terrain work per frame while generating. Each frame the game also draws the whole editor scene (about
+-- 10-15 ms); at 0.025 s that was about a third of the wait. At 0.1 s it is about a tenth; the editor drops to about
+-- 8-10 fps while generating, which is fine while the player waits for the map
+local FRAME_BUDGET = 0.1
 local FINISH_TAG = "utg_finish_" -- our finishing-pass generators: content/climates/<climate>/utg_finish_<climate>.gen.lua
 -- the finishing pass's tree density parameter (declared in its gen.lua by tools/build_finish_tree.py, TREE_KEY there;
 -- the key is kept from the Forests setting it replaced)
