@@ -84,6 +84,7 @@ M.LAKES_PER_WATER = { 1, 3, 5 } -- Dry, Normal, Wet (times the map type's factor
 M.LAND_SLOPE = { 0.05, 0.088, 0.125, 0.16, 0.18 }
 M.LIFT = 0.7       -- raised ground (plateaus) at lift 1, as a share of the Relief target height
 M.PASS_FLOOR = 140 -- metres: flat floor of a pass corridor (room for a road and a double track)
+M.PASS_SIDE = 2    -- Pass height at 100 %: pass sides this much steeper (+1)
 M.PASS_CALM = 120  -- metres beyond the pass floor over which the fine detail returns
 -- Hill country ("game scale", run 5): the drainage model alone gives smooth slopes kilometres long, which read as
 -- "real-life true" but empty at the game's scale. Vanilla Temperate gets its look from a patchwork of flat plains
@@ -798,7 +799,9 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 	--     lowers low ground beside a pass axis more than the axis (Mountain Range seed 3: 4.5 / 5.0 / 6.5 % on the
 	--     3.25 / 4 / 5 % passes); every pass at every step since 2026-10-13 (owner, run 9, REVIEW B9: Mountain Range at
 	--     Gentle and Mountainous ran 5-8 % over target on average, single passes up to a third).
-	local corridors = passes.build(H, g, shape.corridors, relief, M.BEACH, M.PASS_FLOOR * 0.5)
+	local passRaise = (tune.passHeight or 1) -- (passes.lua: 0 = graded railway floor as r4, 1 = natural pass)
+	local passSide = 1 + M.PASS_SIDE * (tune.passHeight or 1)
+	local corridors = passes.build(H, g, shape.corridors, relief, M.BEACH, M.PASS_FLOOR * 0.5, passRaise)
 	local calm -- pass-floor factor per node (0 on the floor, 1 away from it), only where passes exist
 	if #corridors > 0 then
 		-- seeds on the axis; each node takes the floor height of its nearest axis point (plain distance, as for the
@@ -829,13 +832,19 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				local dist = beyond
 				if hillShape ~= 1 and dist > 0 then dist = M.HILL_D0 * exp(hillShape * log(dist / M.HILL_D0)) end
 				if fac then dist = dist * fac[k] end -- plains keep their share of the relief on pass slopes too
-				local t = M.BEACH + rise(ps.raw[sId] + M.HILL * U[k] * headSlope * dist)
+				-- (Pass height: steeper sides, so the pass is a narrow cut between the mountains, not a broad valley)
+				local t = M.BEACH + rise(ps.raw[sId] + M.HILL * U[k] * headSlope * dist * passSide)
 				-- the floor stays smooth for tracks and stations; rock detail returns on the slopes
 				local c = min(1, beyond / M.PASS_CALM)
 				calm[k] = c * c * (3 - 2 * c)
 				if t < H[k] then
 					H[k] = t
 					if c >= 0.3 then lowered[k] = true end
+				elseif passRaise > 0 and beyond < M.PASS_CALM then
+					-- a raised floor (Pass height) is filled up to the floor height only, blending into the ground over the
+					-- calm band (filling up to the side profile t left a berm beside the cut: terraces along the pass)
+					local tf = M.BEACH + rise(ps.raw[sId])
+					if tf > H[k] then H[k] = H[k] + (tf - H[k]) * (1 - calm[k]) end
 				end
 			end
 		end
