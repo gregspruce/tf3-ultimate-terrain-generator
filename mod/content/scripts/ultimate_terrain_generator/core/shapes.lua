@@ -47,6 +47,8 @@ local noise = require "ultimate_terrain_generator::/scripts/ultimate_terrain_gen
 local grid = require "ultimate_terrain_generator::/scripts/ultimate_terrain_generator/core/grid.lua"
 
 local M = {}
+M.COL_WIDTH = 350 -- metres: Pass valleys, half-width of the notch at the col
+M.COL_LEN = 3000 -- metres: Pass valleys, how far the notch reaches down from the col on each side
 
 local exp, abs, sin, pi, floor, max, min = math.exp, math.abs, math.sin, math.pi, math.floor, math.max, math.min
 
@@ -143,7 +145,7 @@ M.TYPES.delta_lowlands = {
 
 M.TYPES.mountain_passes = {
 	preset = { relief = 1.5, ships = 0, shelf = { slope = 0.025, max = 60 }, lakes = 0.6, rivers = 0.8, meander = 0.8,
-		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0, passes = true },
+		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0, passes = true, passNotch = true },
 	setup = function(cw, ch, r, seed, _, _, _, tune)
 		local s = {}
 		s.rg = curve(noise.perlin(noise.derive(seed, "range")), 3500, 3)
@@ -166,6 +168,8 @@ M.TYPES.mountain_passes = {
 			local at = function(Y) return px + 0.05 * cw * wig(Y) + wa * wind(Y) end
 			s.passes[idx] = at
 			local yr = s.rangeAt(px)
+			s.cols = s.cols or {}
+			s.cols[idx] = { X = at(yr), Y = yr } -- the col: where the axis crosses the crest
 			local coast = ch * (0.06 + 0.045 * s.cs(px))
 			local Y0, Y1 = max(coast + 0.04 * ch, yr - 0.27 * ch), min(0.97 * ch, yr + 0.27 * ch)
 			local line = {}
@@ -191,8 +195,16 @@ M.TYPES.mountain_passes = {
 		local db = abs(Y - yr) / ch
 		local belt = 1 - smoothstep(0.0, 0.22, db)
 		local notch = 0
-		for _, at in ipairs(s.passes) do
-			notch = max(notch, exp(-((X - at(Y)) / (s.passWidth * cw)) ^ 2))
+		local pv = s.passValleys or 0
+		for idx, at in ipairs(s.passes) do
+			-- (Pass valleys: the col notch is a saddle of fixed size, not a share of the map width: 5 % of a 24 km map
+			-- gave a 2 km wide smooth ramp up to the col)
+			local wdt = s.passWidth * cw
+			if pv > 0 then wdt = wdt + (min(wdt, M.COL_WIDTH) - wdt) * pv end
+			local e = exp(-((X - at(Y)) / wdt) ^ 2)
+			-- Pass valleys: the notch only at the col (a saddle in the crest); the valleys below it come from the drainage
+			if pv > 0 then e = e * ((1 - pv) + pv * exp(-((Y - s.cols[idx].Y) / M.COL_LEN) ^ 2)) end
+			notch = max(notch, e)
 		end
 		local n = noise.fbm(s.n, X / 2200, Y / 2200, 5, 0.5)
 		-- both sides fall away from the range: south to the sea, north to the north edge
@@ -1942,6 +1954,7 @@ function M.build(typeName, g, seed, ctx, tune, side, sea)
 	local ph = (tune and tune.passHeight) or 1
 	s.passNotch, s.passNotchB = 0.6 * max(0, 1 - 0.5 * ph), 0.7 * max(0.2, 1 - 0.35 * ph)
 	s.passWidth = 0.05 * (1 - 0.25 * min(2, ph)) -- a narrower notch: a pass, not a broad valley
+	s.passValleys = (tune and tune.passValleys) or 1
 	s.noSea = noSea
 	s.ragScale = ragScale
 	-- edges where every node is an outlet: the sea's edge on a map without sea (rivers leave the map anywhere along
@@ -2091,6 +2104,14 @@ function M.build(typeName, g, seed, ctx, tune, side, sea)
 	for _, p in ipairs(s.inflows) do
 		local k = toNode(p.X, p.Y)
 		if not sea[k] then out.inflows[#out.inflows + 1] = { node = k, area = p.area } end
+	end
+	-- the cols (Pass valleys) in local metres
+	if s.cols and (s.passValleys or 0) > 0 then
+		out.cols = {}
+		for q, c in ipairs(s.cols) do
+			local x, y = toLocal(c.X, c.Y)
+			out.cols[q] = { x = x, y = y }
+		end
 	end
 	-- corridors as polylines in local metres
 	out.corridors = {}
