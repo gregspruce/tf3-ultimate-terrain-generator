@@ -124,11 +124,7 @@ M.RELIEF_BEND = { 0, 0.37, 0.55, 0.5, 0 }
 M.PLAIN_RISE = 2.5
 M.STRAIT_BLUFF_AT = 100
 
-local function smoothstep(a, b, x)
-	local t = (x - a) / (b - a)
-	if t <= 0 then return 0 elseif t >= 1 then return 1 end
-	return t * t * (3 - 2 * t)
-end
+local smoothstep = grid.smoothstep
 
 local function terrace(r)
 	local L = M.TERRACES
