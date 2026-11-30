@@ -1,0 +1,12 @@
+{
+  "_comment": "Comparison case game vs offline: Mountain Range with Passes, sea west, Studio defaults otherwise (Terrain Hilly, Water Normal, Ship rivers map type default, all sliders 100 %), seed 11zc9z0a0z. Verified 2026-11-30: report identical to the game (map 24576 m = Settings tab 'Map size: 24.6 x 24.6 km').",
+  "sizeX": 24576,
+  "sizeY": 24576,
+  "settings": {
+    "mapType": "mountain_passes",
+    "relief": 3,
+    "water": 2,
+    "side": 4,
+    "seed": "11zc9z0a0z"
+  }
+}
