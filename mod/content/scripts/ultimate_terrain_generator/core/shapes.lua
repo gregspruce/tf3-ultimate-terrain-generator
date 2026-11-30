@@ -143,7 +143,7 @@ M.TYPES.delta_lowlands = {
 
 M.TYPES.mountain_passes = {
 	preset = { relief = 1.5, ships = 0, shelf = { slope = 0.025, max = 60 }, lakes = 0.6, rivers = 0.8, meander = 0.8,
-		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0 },
+		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0, glacier = 1 },
 	setup = function(cw, ch, r, seed)
 		local s = {}
 		s.rg = curve(noise.perlin(noise.derive(seed, "range")), 3500, 3)
