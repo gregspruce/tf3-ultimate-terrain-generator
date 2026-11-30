@@ -72,6 +72,7 @@ M.TUNE = {
 	{ key = "detail", max = 2, group = "Landscape" },     -- surface detail on hills and slopes (detail.DETAIL_AMP)
 	{ key = "gullies", max = 2, group = "Rock and erosion" },    -- erosion: spurs and gullies down the slopes (gullies.K1, K2)
 	{ key = "passHeight", max = 2, group = "Passes", needs = "passes" }, -- how high the pass cols lie (0 = as before)
+	{ key = "passValleys", max = 1, group = "Passes", needs = "passNotch" }, -- routes climb two valleys to a col instead of a cut (passes.trace; 0 = cut)
 	{ key = "coast", max = 2, group = "Water and coast" },      -- coast roughness (shapes.COAST_RAG)
 	{ key = "rivers", max = 2, group = "Water and coast" },     -- number of rivers (divides the drained area a river needs)
 	{ key = "lakes", max = 3, group = "Water and coast" },      -- number of lakes (landform.LAKES_PER_WATER)
