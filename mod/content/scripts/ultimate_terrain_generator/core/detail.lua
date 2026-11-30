@@ -132,16 +132,22 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 	local WK, WB, WWL = M.WALL_K, M.WALL_BACK, M.WALL_WL
 	local wcache = {}
 	local stepFrom = M.STEP_FROM
+	-- (each column is computed when a wall first reads it: most of a row has no wall, and the noise was most of the
+	-- wall time)
+	local function wallCol(r, p)
+		local it = floor((p - 1) / 2)
+		local x, y = it * 16, r.y
+		local a = 0.06 * sn(x / 260, y / 260) + 0.03 * sn(x / 90 + 5.3, y / 90 - 2.1)
+		local b = sn(x / WWL + 31.7, y / WWL - 12.2)
+		rawset(r, 2 * it + 1, a)
+		rawset(r, 2 * it + 2, b)
+		return (p % 2 == 1) and a or b
+	end
+	local wallMeta = { __index = wallCol }
 	local function wallNoise(jt) -- per 16 m row: { wobble, height noise } per 16 m column
 		local r = wcache[jt]
 		if r then return r end
-		r = {}
-		local y = jt * 16
-		for it = 0, floor((Wf - 1) / 4) + 2 do
-			local x = it * 16
-			r[2 * it + 1] = 0.06 * sn(x / 260, y / 260) + 0.03 * sn(x / 90 + 5.3, y / 90 - 2.1)
-			r[2 * it + 2] = sn(x / WWL + 31.7, y / WWL - 12.2)
-		end
+		r = setmetatable({ y = jt * 16 }, wallMeta)
 		wcache[jt] = r
 		wcache[jt - 3] = nil
 		return r
@@ -178,6 +184,7 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 	local dipA = noise.rng(noise.derive(seed, "stratadip")):next() * 2 * math.pi
 	local sdx, sdy = M.STRATA_DIP * math.cos(dipA), M.STRATA_DIP * math.sin(dipA)
 	local scache = {}
+	local SROW = { {}, {}, {}, {} } -- (one row of the beds' smooth inputs, reused)
 	local function strataNoise(jt) -- per 16 m row: fold (m), facies field
 		local rr = scache[jt]
 		if rr then return rr end
@@ -282,10 +289,26 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 		end
 		local useS = tmpS and tmpK and stepRow[jc]
 		local useT = tmpT ~= nil
-		local tA, tB
+		-- the beds' smooth inputs (strength, offset, facies, slope) every 16 m along the row, read linearly in between:
+		-- evaluating the cubics per 4 m node cost a third of the beds' time; the bed boundaries stay per node and sharp
+		local ST, OF, FA, SB
 		if useT then
 			local jt = floor(j / 4)
-			tA, tB = strataNoise(jt), strataNoise(jt + 1)
+			local tA, tB = strataNoise(jt), strataNoise(jt + 1)
+			local fy = (j % 4) / 4
+			ST, OF, FA, SB = SROW[1], SROW[2], SROW[3], SROW[4]
+			for it = 0, floor((Wf - 1) / 4) + 1 do
+				local i = min(Wf - 1, it * 4)
+				local p = 2 * floor(i / 4) + 1
+				local fx = (i % 4) / 4
+				ST[it] = w0 * tmpT[r0 + i] + w1 * tmpT[r1 + i] + w2 * tmpT[r2 + i] + w3 * tmpT[r3 + i]
+				local fold = (tA[p] * (1 - fx) + tA[p + 2] * fx) * (1 - fy) + (tB[p] * (1 - fx) + tB[p + 2] * fx) * fy
+				FA[it] = (tA[p + 1] * (1 - fx) + tA[p + 3] * fx) * (1 - fy) + (tB[p + 1] * (1 - fx) + tB[p + 3] * fx) * fy
+				-- the beds' offset: folded up near the crest, flat in the foreland (geology phi), plus a slow wave
+				OF[it] = fold + (tmpP and (w0 * tmpP[r0 + i] + w1 * tmpP[r1 + i] + w2 * tmpP[r2 + i] + w3 * tmpP[r3 + i])
+					or (i * 4 * sdx + j * 4 * sdy))
+				SB[it] = tmpTS and max(0.03, w0 * tmpTS[r0 + i] + w1 * tmpTS[r1 + i] + w2 * tmpTS[r2 + i] + w3 * tmpTS[r3 + i]) or 0.03
+			end
 		end
 		local jcw = jc * wc + 1
 		-- the wall's noise (wobble, height) on a 16 m grid, two rows kept and read bilinearly: the noise per 4 m node cost
@@ -298,16 +321,11 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 		for i = 0, Wf - 1 do
 			local v = w0 * tmp[r0 + i] + w1 * tmp[r1 + i] + w2 * tmp[r2 + i] + w3 * tmp[r3 + i]
 			if useT and v > stepFrom then
-				local st = w0 * tmpT[r0 + i] + w1 * tmpT[r1 + i] + w2 * tmpT[r2 + i] + w3 * tmpT[r3 + i]
+				local it, fx = floor(i / 4), (i % 4) / 4
+				local st = ST[it] + (ST[it + 1] - ST[it]) * fx
 				if st > 0.01 then
-					local it, fx = floor(i / 4), (i % 4) / 4
-					local fy = (j % 4) / 4
-					local p = 2 * it + 1
-					local fold = (tA[p] * (1 - fx) + tA[p + 2] * fx) * (1 - fy) + (tB[p] * (1 - fx) + tB[p + 2] * fx) * fy
-					local fac = (tA[p + 1] * (1 - fx) + tA[p + 3] * fx) * (1 - fy) + (tB[p + 1] * (1 - fx) + tB[p + 3] * fx) * fy
-					-- the beds' offset: folded up near the crest, flat in the foreland (geology phi), plus a slow wave
-					local off = fold + (tmpP and (w0 * tmpP[r0 + i] + w1 * tmpP[r1 + i] + w2 * tmpP[r2 + i] + w3 * tmpP[r3 + i])
-						or (i * 4 * sdx + j * 4 * sdy))
+					local fac = FA[it] + (FA[it + 1] - FA[it]) * fx
+					local off = OF[it] + (OF[it + 1] - OF[it]) * fx
 					local u = v + off
 					if u > SF and u < Z0 - 1 then
 						local b = beds[bedAt[floor(u - SF)]]
@@ -322,7 +340,7 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 								local z0, z1, z2 = lb.z0, lb.z1, hb.z1
 								-- the wall rises at STRATA_WALL (an absolute slope: walls stand on gentle hillsides too); the soft
 								-- band below takes the rest of the pair's run. hf 0: unchanged (no seam)
-								local sb = max(0.03, w0 * tmpTS[r0 + i] + w1 * tmpTS[r1 + i] + w2 * tmpTS[r2 + i] + w3 * tmpTS[r3 + i])
+								local sb = SB[it] + (SB[it + 1] - SB[it]) * fx
 								local fw = min(0.95, ((z2 - z1) / M.STRATA_WALL) / ((z2 - z0) / sb)) -- the wall's share of the run
 								local fs0 = (z1 - z0) / (z2 - z0) -- the soft bed's share now
 								local fs = fs0 + (1 - fw - fs0) * hf
@@ -343,7 +361,7 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough, ste
 					local it, fx = floor(i / 4), (i % 4) / 4
 					local p = 2 * it + 1
 					local e = kv - WK + ((nA[p] * (1 - fx) + nA[p + 2] * fx) * (1 - fy16) + (nB[p] * (1 - fx) + nB[p + 2] * fx) * fy16)
-					if e >= -0.1 and e <= WB then
+					if e > -M.WALL_EDGE and e <= WB then -- (below -WALL_EDGE the wall adds nothing)
 						local q = (e + M.WALL_EDGE) / (2 * M.WALL_EDGE)
 						q = q < 0 and 0 or (q > 1 and 1 or q)
 						local hn = (nA[p + 1] * (1 - fx) + nA[p + 3] * fx) * (1 - fy16) + (nB[p + 1] * (1 - fx) + nB[p + 3] * fx) * fy16
@@ -502,12 +520,16 @@ function M.talus(H, Wf, Hf, walls, strength, ctx)
 	local reach = floor(400 / 16)
 	j0, j1 = max(0, j0 - reach), min(h - 1, j1 + reach)
 	local G, ok = {}, {}
+	-- the ground on the 16 m grid, one row beyond the band each way (the slope below reads it; at() per read cost seconds)
+	local ga, gb = max(0, j0 - 1), min(h - 1, j1 + 1)
+	for j = ga, gb do
+		local row = min(Hf - 1, j * 4) * Wf + 1
+		for i = 0, w - 1 do G[j * w + i + 1] = H[row + min(Wf - 1, i * 4)] end
+	end
 	for k = j0 * w + 1, (j1 + 1) * w do
 		local i, j = (k - 1) % w, floor((k - 1) / w)
-		local z = at(i, j)
-		G[k] = z
-		local gx = (at(min(w - 1, i + 1), j) - at(max(0, i - 1), j)) / 32
-		local gy = (at(i, min(h - 1, j + 1)) - at(i, max(0, j - 1))) / 32
+		local gx = (G[k + (i < w - 1 and 1 or 0)] - G[k - (i > 0 and 1 or 0)]) / 32
+		local gy = (G[k + (j < h - 1 and w or 0)] - G[k - (j > 0 and w or 0)]) / 32
 		local sl = sqrt(gx * gx + gy * gy)
 		-- how much scree stays here: none on ground steeper than its own slope
 		local t = (sl - 0.7 * M.TALUS_SLOPE) / (0.3 * M.TALUS_SLOPE)
