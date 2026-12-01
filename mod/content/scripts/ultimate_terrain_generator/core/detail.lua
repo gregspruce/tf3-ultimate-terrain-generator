@@ -187,7 +187,10 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough)
 			end
 			H[out + i] = v
 		end
-		if ctx then ctx.tick() end
+		if ctx then
+			ctx.tick()
+			if ctx.progress and j % 64 == 0 then ctx.progress(j / Hf) end
+		end
 	end
 	return H
 end
