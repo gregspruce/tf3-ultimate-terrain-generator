@@ -124,11 +124,7 @@ M.RELIEF_BEND = { 0, 0.37, 0.55, 0.5, 0 }
 M.PLAIN_RISE = 2.5
 M.STRAIT_BLUFF_AT = 100
 
-local function smoothstep(a, b, x)
-	local t = (x - a) / (b - a)
-	if t <= 0 then return 0 elseif t >= 1 then return 1 end
-	return t * t * (3 - 2 * t)
-end
+local smoothstep = grid.smoothstep
 
 local function terrace(r)
 	local L = M.TERRACES
@@ -167,6 +163,10 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 	local relief = settings.relief
 	local preset = shape.preset
 	local mExp = M.M_EXP
+	-- rock hardness (geology.lua, PROTOTYPE M3a): hard rock keeps steeper channels and hillsides and allows steeper
+	-- walls, soft rock is cleared into wide, gentle valleys. gk(k, a, b): factor a (soft, K 0) .. a + b (hard, K 1)
+	local K, geo = shape.K, shape.geo or 0
+	local function gk(k, a, b) return K and 1 + geo * (a + b * K[k] - 1) or 1 end
 
 	-- 1a. channels: stream-power profile along the drainage tree wherever A >= CHANNEL_AREA. Every channel node
 	--     (and every land node on the coast) becomes a seed for the hillslopes.
@@ -191,7 +191,7 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 			if water[c] then
 				raw[c], base[c] = 0, fpNode[c] or M.BEACH
 			else
-				local slope = U[c] * exp(-mExp * log(A[c] / 1e4))
+				local slope = U[c] * exp(-mExp * log(A[c] / 1e4)) * gk(c, 0.55, 0.9)
 				local step = hydrology.stepLength(f, g, c)
 				if r > 0 then
 					raw[c], base[c] = raw[r] + slope * step, base[r]
@@ -228,7 +228,7 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				-- channel changes
 				local dist = cost[k] + seeds.off[sId]
 				if hillShape ~= 1 and dist > 0 then dist = M.HILL_D0 * exp(hillShape * log(dist / M.HILL_D0)) end
-				raw[k], base[k] = seeds.raw[sId] + M.HILL * U[k] * headSlope * dist, seeds.base[sId]
+				raw[k], base[k] = seeds.raw[sId] + M.HILL * U[k] * headSlope * dist * gk(k, 0.55, 0.9), seeds.base[sId]
 			end
 		end
 	end
@@ -328,7 +328,8 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				for i = 0, w - 1 do
 					local k = j * w + i + 1
 					if not sea[k] and not water[k] then
-						local v = H[k]
+						local v, l = H[k], gk(k, 0.6, 0.8)
+						local dO, dD = dO * l, dD * l
 						if i > 0 then v = min(v, H[k - 1] + dO) end
 						if j > 0 then
 							v = min(v, H[k - w] + dO)
@@ -344,7 +345,8 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				for i = w - 1, 0, -1 do
 					local k = j * w + i + 1
 					if not sea[k] and not water[k] then
-						local v = H[k]
+						local v, l = H[k], gk(k, 0.6, 0.8)
+						local dO, dD = dO * l, dD * l
 						if i < w - 1 then v = min(v, H[k + 1] + dO) end
 						if j < h - 1 then
 							v = min(v, H[k + w] + dO)
@@ -385,9 +387,11 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 					local hv = noise.fbm(hn, x / M.HILL_WL, y / M.HILL_WL, 4, 0.5)
 					-- a raised block (the patch edge is the hillside) with hills on top: coherent hill country rising
 					-- from the plains, as in vanilla, not lumpy noise
-					H[k] = H[k] + amp * m * (M.HILL_BLOCK + (1 - M.HILL_BLOCK) * max(0, min(1, 0.5 + 1.1 * hv)))
+					H[k] = H[k] + amp * m * (M.HILL_BLOCK + (1 - M.HILL_BLOCK) * max(0, min(1, 0.5 + 1.1 * hv))) * gk(k, 0.4, 1.2)
 					rough[k] = m
 				end
+				-- hard rock is rough (rock texture, gullies) outside the hill country too
+				if K then rough[k] = max(rough[k], min(1, geo * smoothstep(0.55, 0.9, K[k]))) end
 			end
 		end
 	end
@@ -952,6 +956,13 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 			end
 		end
 	end
+	-- rock steps strength per node (nil without geology or with tune.rockSteps 0)
+	local steps = K and geo * (tune.rockSteps or 1) > 0 and {} or nil
+	local stepAmp = steps and geo * (tune.rockSteps or 1)
+	-- rock beds strength per node (nil without rock steps or with tune.strata 0)
+	local strata = steps and (tune.strata or 1) > 0 and {} or nil
+	local strataAmp = strata and stepAmp * (tune.strata or 1)
+	local strataSl = strata and {} -- the coarse slope there (detail.lua sizes the walls by it)
 	-- roughness for detail.lua: hill country, steep ground (valley sides, mountains), never on pass floors
 	for j = 0, h - 1 do
 		if ctx then ctx.tick() end
@@ -964,13 +975,45 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				local r = max(rough[k], smoothstep(0.04, 0.2, sl))
 				if calm then r = r * calm[k] end
 				rough[k] = r
+				-- rock steps (detail.lua): hard rock on steep ground breaks into walls and ledges
+				if steps then
+					-- walls stand where hard rock lies uphill of softer rock: the hardness rises in the uphill direction
+					local kx = (K[k + (i < w - 1 and 1 or 0)] - K[k - (i > 0 and 1 or 0)]) / cell
+					local ky = (K[k + (j < h - 1 and w or 0)] - K[k - (j > 0 and w or 0)]) / cell
+					local kl = sqrt(kx * kx + ky * ky)
+					local up = (kl > 1e-6 and sl > 1e-6) and max(0, (kx * gx + ky * gy) / (kl * 2 * sl)) or 0
+					local st = stepAmp * smoothstep(0.08, 0.25, sl) * smoothstep(0.3, 0.7, up)
+					if calm then st = st * calm[k] end
+					steps[k] = st
+				end
+				-- strata (detail.lua): rock layers show on steep ground, whichever way the hardness runs
+				if strata then
+					local sa = strataAmp * smoothstep(0.1, 0.3, sl)
+					if calm then sa = sa * calm[k] end
+					strata[k] = sa
+					strataSl[k] = sl
+				end
 			else
+				if strata then strata[k] = 0; strataSl[k] = 0 end
 				rough[k] = 0
+				if steps then steps[k] = 0 end
 			end
 		end
 	end
+	-- walls fade out along their run instead of ending where the mask's coarse cell ends (straight cut-offs)
+	if steps then
+		grid.blur(steps, w, h, 2, function(k) return kind[k] ~= 0 end, ctx)
+		grid.blur(steps, w, h, 2, function(k) return kind[k] ~= 0 end, ctx)
+		-- pass floors and their calm band stay free (the blur spread walls onto a pass: 6.5 % instead of 4.5 %)
+		if calm then for k = 1, n do steps[k] = steps[k] * calm[k] end end
+	end
+	if strata then
+		grid.blur(strata, w, h, 1, function(k) return kind[k] ~= 0 end, ctx)
+		grid.blur(strataSl, w, h, 1, function(k) return kind[k] ~= 0 end, ctx)
+		if calm then for k = 1, n do strata[k] = strata[k] * calm[k] end end
+	end
 	return { h = H, kind = kind, lakes = lakes, corridors = corridors, rough = rough, sLimit = sLimit, reliefScale = s,
-		lakesWanted = want }
+		steps = steps, K = K, strata = strata, strataSl = strataSl, lakesWanted = want }
 end
 
 return M

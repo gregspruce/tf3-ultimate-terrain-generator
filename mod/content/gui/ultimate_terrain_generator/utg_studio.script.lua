@@ -350,6 +350,11 @@ local TUNE_LABELS = {
 	height = "Overall height", hills = "Hill country", hillHeight = "Hill height", detail = "Surface detail",
 	coast = "Coast roughness", rivers = "Rivers", lakes = "Lakes", meander = "River bends", valley = "Valley width",
 	gullies = "Erosion",
+	rockErosion = "Rock erosion",
+	geology = "Rock layers",
+	rockSteps = "Rock walls",
+	strata = "Rock beds",
+	talus = "Scree",
 }
 -- What each slider does on the map, in plain words for players new to terrain generation (owner 2026-10-13, REVIEW B2:
 -- "'Hill Country' and 'Hill Height' need at least a tooltip explaining what they do"). Each text follows the core's
@@ -373,6 +378,11 @@ local TUNE_TIPS = {
 	lakes = "How many lakes form along the rivers (up to 300 %). Lakes need natural hollows, so above 100 % a map may have no room for more; the Report then says so. 0 % gives no lakes apart from small oxbow lakes beside river bends.",
 	meander = "How much the rivers wind. 0 % gives almost straight rivers that follow the valley's gentle curve, easy to run a railway beside; raise it for wide, looping bends.",
 	valley = "How wide the flat valley floors along the rivers are. Wider valleys give more flat land beside the rivers for towns, stations and railways; at 0 % the valleys are narrow with steep sides.",
+	rockErosion = "Water and rockfall wearing the steep rock: gathering water cuts a few couloirs that branch upwards, leaving ribs and pillars between them. Needs Rock layers. 0 % keeps the rock as shaped; raise it for deeper, more numerous couloirs. Adds generation time. Prototype.",
+	geology = "Hard and soft rock in bands along the mountains. Hard rock stands as steep ribs, peaks and massifs; soft rock is worn down into wide, gentle valleys; the passes cross weaker rock. 0 % gives uniform rock (the map as before); raise it for a stronger contrast between ridges and valleys. Prototype.",
+	rockSteps = "Steep rock walls where a hard rock layer lies above softer rock on a mountainside, tens of metres high, running along the layer and breaking off; gullies cut through them. Needs Rock layers above 0 %. 0 % gives no walls; raise it for more and higher walls. Pass floors stay free. Prototype.",
+	strata = "Layers of rock on the steep slopes: hard beds stand as low walls and ledges, soft beds between them weather back, so the mountainsides show bands like real sedimentary rock. 0 % gives the walls alone. Mountain Range with Passes only.",
+	talus = "Slopes of fallen rock piled up at the foot of the rock walls, at the steep angle loose stones settle at. They soften the bottom of the walls into aprons. Needs Rock walls. 0 % gives bare walls down to the ground; raise it for scree reaching higher up the walls. Prototype.",
 }
 -- The Terrain box's tooltip per climate (core/climate.lua profile key; a climate it does not know gets Temperate's, as
 -- profile() does). The map types and their heights are Temperate's in every climate (revision 4), but each climate paints
@@ -551,8 +561,10 @@ local function stepGenerate()
 	if job == nil then return nil end
 	local done = job:step(FRAME_BUDGET)
 	if not done then
-		return string.format(T("Generating... %s (%.0f s)"), job.stage and (T("after") .. " " .. job.stage) or T("starting"),
-			clock() - S.jobT0)
+		-- what the pipeline is doing now (pipeline ctx.note), with the share done where a step reports it
+		local what = job.note and T(job.note) or T("starting")
+		if job.progress then what = string.format("%s %d %%", what, math.floor(100 * job.progress + 0.5)) end
+		return string.format(T("Generating... %s (%.0f s)"), what, clock() - S.jobT0)
 	end
 	if job.error then
 		S.job = nil
@@ -1630,6 +1642,15 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 			local list = own[key] and typeNames or sideNames
 			list[#list + 1] = T(TUNE_LABELS[key] or key)
 		end
+		-- sliders whose effect the map type does not have (pipeline.TUNE needs: a preset key)
+		local preset = (shapes.TYPES[mapType.id] or {}).preset or {}
+		for _, e in ipairs(pipeline.TUNE) do
+			local v = e.needs and preset[e.needs]
+			if e.needs and not inactive[e.key] and (not v or v == 0) then
+				inactive[e.key] = true
+				typeNames[#typeNames + 1] = T(TUNE_LABELS[e.key] or e.key)
+			end
+		end
 		if #typeNames > 0 then
 			items[#items + 1] = help(string.format("%s %s", T("No effect on this map type:"), table.concat(typeNames, ", ")),
 				"utg-note")
@@ -1638,8 +1659,16 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 			items[#items + 1] = help(string.format("%s %s", T("No effect without sea:"), table.concat(sideNames, ", ")),
 				"utg-note")
 		end
+		-- grouped under headings (pipeline.TUNE group); sliders without effect on this map type are left out (the notes
+		-- above name them), so the page shows only what changes this map
+		local lastGroup
 		for _, e in ipairs(pipeline.TUNE) do
-			local key = e.key
+		local key = e.key
+		if not inactive[key] then
+			if e.group and e.group ~= lastGroup then
+				items[#items + 1] = help(e.group, "utg-group")
+				lastGroup = e.group
+			end
 			local maxPct = math.floor(e.max * 100)
 			-- the slider's tooltip on its name and on the slider itself (REVIEW B2; the base game puts tooltips on sliders
 			-- too: gui/music_player/music_player.tl)
@@ -1652,8 +1681,9 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 				builtin.Slider{ meta = { class = "utg-slider", tooltip = tip }, min = 0, max = maxPct, step = 5, pageStep = 25,
 					value = st.tune[key], onValueChange = function(v) st.tune[key] = v; changed() end },
 				builtin.TextView{ meta = { class = "utg-value, font-scale-body" },
-					text = inactive[key] and "-" or string.format("%d %%", st.tune[key]) },
+					text = string.format("%d %%", st.tune[key]) },
 			})
+		end
 		end
 		items[#items + 1] = help("Lakes need natural basins: above 100 % there may be no more.")
 		items[#items + 1] = styled("utg-buttons", H, {
