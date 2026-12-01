@@ -27,6 +27,7 @@ M.TARGET = { 0.025, 0.0325, 0.04, 0.05, 0.06 } -- target grade per Relief (Gentl
 -- The floor is graded with a margin: on the final 4 m map the floor has about +-0.5 m of roughness
 -- (interpolation, streams crossing it), which measured 15-20 % steeper over 100 m (seeds 1-4, every Relief).
 M.MARGIN = 0.85
+M.MAX_GRADE = 0.20 -- Pass height at 100 %: steepest grade the floor is allowed (natural passes)
 
 -- Axis (x, y in local metres) resampled every `step` metres, with terrain heights h and the graded floor z <= h.
 -- Water on the axis (a lake, a river) counts as bridged at `low` metres, so the floor does not dive into it.
@@ -65,12 +66,17 @@ function M.profile(H, g, axis, G, step, low, window)
 end
 
 -- Profiles of all corridors of a shape (window: the floor's half-width, see M.profile).
-function M.build(H, g, corridors, relief, low, window)
+function M.build(H, g, corridors, relief, low, window, raise)
 	local out = {}
 	for _, axis in ipairs(corridors or {}) do
 		if #axis.x > 1 then
-			local p = M.profile(H, g, axis, M.TARGET[relief] * M.MARGIN, max(8, g.cell * 0.5), low, window)
-			p.target = M.TARGET[relief]
+			-- Pass height (raise > 0): a natural pass, not an engineered ramp: the floor follows the ground (the saddle
+			-- between two valleys, rough and uneven) and is only kept below MAX_GRADE (20 % at 100 %), instead of being
+			-- graded to the railway target. The cols lie where the (narrower, shallower) notch leaves them.
+			local G = M.TARGET[relief]
+			if raise and raise > 0 then G = G + (M.MAX_GRADE - G) * min(1, raise) end
+			local p = M.profile(H, g, axis, G * M.MARGIN, max(8, g.cell * 0.5), low, window)
+			p.target = G
 			out[#out + 1] = p
 		end
 	end

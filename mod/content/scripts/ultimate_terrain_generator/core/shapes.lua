@@ -50,11 +50,7 @@ local M = {}
 
 local exp, abs, sin, pi, floor, max, min = math.exp, math.abs, math.sin, math.pi, math.floor, math.max, math.min
 
-local function smoothstep(a, b, x)
-	local t = (x - a) / (b - a)
-	if t <= 0 then return 0 elseif t >= 1 then return 1 end
-	return t * t * (3 - 2 * t)
-end
+local smoothstep = grid.smoothstep
 
 -- 1D noise memoised per metre: coastlines and valley axes depend on one coordinate only.
 local function curve(f, wavelength, octaves)
@@ -147,8 +143,8 @@ M.TYPES.delta_lowlands = {
 
 M.TYPES.mountain_passes = {
 	preset = { relief = 1.5, ships = 0, shelf = { slope = 0.025, max = 60 }, lakes = 0.6, rivers = 0.8, meander = 0.8,
-		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0 },
-	setup = function(cw, ch, r, seed)
+		valley = 0.8, estuary = 900, channels = 0.3, uplands = 0, passes = true },
+	setup = function(cw, ch, r, seed, _, _, _, tune)
 		local s = {}
 		s.rg = curve(noise.perlin(noise.derive(seed, "range")), 3500, 3)
 		s.edge = noise.perlin(noise.derive(seed, "edge"))
@@ -164,14 +160,18 @@ M.TYPES.mountain_passes = {
 		s.corridors = {}
 		for idx, px in ipairs({ cw * r:range(0.22, 0.40), cw * r:range(0.60, 0.80) }) do
 			local wig = curve(noise.perlin(noise.derive(seed, "pass" .. idx)), 2400, 3)
-			local at = function(Y) return px + 0.05 * cw * wig(Y) end
+			-- Pass height: tighter bends on top (a pass road winds; the broad bends alone read as straight)
+			local wind = curve(noise.perlin(noise.derive(seed, "passwind" .. idx)), 700, 2)
+			local wa = 220 * min(2, (tune and tune.passHeight) or 1) -- metres (Pass height; 0 = no tight bends)
+			local at = function(Y) return px + 0.05 * cw * wig(Y) + wa * wind(Y) end
 			s.passes[idx] = at
 			local yr = s.rangeAt(px)
 			local coast = ch * (0.06 + 0.045 * s.cs(px))
 			local Y0, Y1 = max(coast + 0.04 * ch, yr - 0.27 * ch), min(0.97 * ch, yr + 0.27 * ch)
 			local line = {}
-			for q = 0, 64 do
-				local Y = Y0 + (Y1 - Y0) * q / 64
+			local QN = wa > 0 and 256 or 64 -- (the tight bends need a finer polyline)
+			for q = 0, QN do
+				local Y = Y0 + (Y1 - Y0) * q / QN
 				line[#line + 1] = { X = at(Y), Y = Y }
 			end
 			s.corridors[idx] = line
@@ -192,13 +192,15 @@ M.TYPES.mountain_passes = {
 		local belt = 1 - smoothstep(0.0, 0.22, db)
 		local notch = 0
 		for _, at in ipairs(s.passes) do
-			notch = max(notch, exp(-((X - at(Y)) / (0.05 * cw)) ^ 2))
+			notch = max(notch, exp(-((X - at(Y)) / (s.passWidth * cw)) ^ 2))
 		end
 		local n = noise.fbm(s.n, X / 2200, Y / 2200, 5, 0.5)
 		-- both sides fall away from the range: south to the sea, north to the north edge
 		local side = Y < yr and 60 * (Y - coast) / max(yr - coast, 1) or 60 * (1 - (Y - yr) / max(ch - yr, 1))
-		local B = 900 * belt * (1 - 0.7 * notch) + side + 90 * n
-		local U = 0.25 + 1.6 * belt * (1 - 0.6 * notch) + 0.3 * (n + 0.5)
+		local B = 900 * belt * (1 - s.passNotchB * notch) + side + 90 * n
+		-- the uplift's notch along the passes: 0.6 in r4; Pass height (tune.passHeight, 100 % = 0.3) keeps more of
+		-- the range on the pass axis, so the cols lie higher and the climb is longer (owner 2026-11-30: too low)
+		local U = 0.25 + 1.6 * belt * (1 - s.passNotch * notch) + 0.3 * (n + 0.5)
 		return B, max(U, 0.08), false
 	end,
 }
@@ -286,7 +288,7 @@ M.TYPES.alpine = {
 	-- middle steps 232 / 255 / 300 and flatKeep 0.6 (2026-10-12, REVIEW B13): the 99th-percentile height and the flat land
 	-- step evenly (240 / 280 / 310 put the height at 0.37 / 0.70 / 0.90 of the way); Alpine's lowlands flatten easily
 	-- under the curved height scale (landform.RELIEF_BEND), so it takes 0.6 of it
-	preset = { relief = 1.5, reliefP99 = { 200, 232, 255, 300, 330 }, lift = 0.9, slope = 2.1, hills = 1.0, hillCover = 1.0,
+	preset = { passes = true, relief = 1.5, reliefP99 = { 200, 232, 255, 300, 330 }, lift = 0.9, slope = 2.1, hills = 1.0, hillCover = 1.0,
 		ships = 0, shelf = { slope = 0.025, max = 60 }, lakes = 0.6, rivers = 0.6, meander = 0.8, valley = 0.9, estuary = 900,
 		channels = 0.18, uplands = 0, flatKeep = 0.6 },
 	setup = function(cw, ch, r, seed, ragScale)
@@ -1936,7 +1938,10 @@ function M.build(typeName, g, seed, ctx, tune, side, sea)
 	-- the ragged shore (Alpine's pass feet); the other types ignore it. Sea Strait also gets its variant (diagonal or
 	-- not) and the coarse cell (its narrows stay at least 5 cells wide); the other types ignore both.
 	local ragScale = noSea and 0 or (tune and tune.coast or 1)
-	local s = T.setup(cw, ch, r, seed, ragScale, variant, cell)
+	local s = T.setup(cw, ch, r, seed, ragScale, variant, cell, tune)
+	local ph = (tune and tune.passHeight) or 1
+	s.passNotch, s.passNotchB = 0.6 * max(0, 1 - 0.5 * ph), 0.7 * max(0.2, 1 - 0.35 * ph)
+	s.passWidth = 0.05 * (1 - 0.25 * min(2, ph)) -- a narrower notch: a pass, not a broad valley
 	s.noSea = noSea
 	s.ragScale = ragScale
 	-- edges where every node is an outlet: the sea's edge on a map without sea (rivers leave the map anywhere along
