@@ -127,11 +127,14 @@ function M.tile(seed, size, wavelength, octaves, gain, ctx)
 		norm = norm + amp
 		amp = amp * gain
 	end
+	-- Sample at texel centres (+0.5): gradient noise is 0 on its lattice points, and with integer texel positions every
+	-- octave hit lattice points on every (wl)-th row and column, drawing an axis-aligned grid of zero lines (16 m apart
+	-- at 4 m texels; spectrum peak 400x its neighbours, 2026-11-30). A constant shift keeps the texture tileable.
 	for j = 0, size - 1 do
 		for i = 0, size - 1 do
 			local v = 0
 			for _, l in ipairs(layers) do
-				v = v + l.amp * l.f(i / l.wl, j / l.wl)
+				v = v + l.amp * l.f((i + 0.5) / l.wl, (j + 0.5) / l.wl)
 			end
 			t[j * size + i + 1] = v / norm
 		end

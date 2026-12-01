@@ -32,12 +32,67 @@ M.DETAIL_AMP = { 5.0, 5.75, 6.5, 7.25, 8.0 }
 M.DETAIL_FROM, M.DETAIL_FULL = 3, 18  -- detail fades in between these heights (m)
 M.GUARD = 0.4                          -- minimum height of land squares (m)
 M.DETAIL_FLOOR = 0.5                   -- m: detail and gullies never take land that was above +3 m below this
-M.TILE = 256
+M.TILE = 256        -- texels: the generated tileable noise textures
+M.BIG_TILE = 1024   -- texels (4 km): the textures the map reads, built from the small ones by texture bombing
+M.BOMB_CELL = 128   -- texels (512 m): bombing cell; each cell reads the small texture at its own random offset
+M.BOMB_BAND = 0.15  -- share of a cell either side of a cell border where neighbouring cells blend
 M.SHIP_BED = 2.6 -- metres: least depth of a ship channel where it runs on into shallow water
 
 local function catmull(t)
 	local t2, t3 = t * t, t * t * t
 	return (-t3 + 2 * t2 - t) * 0.5, (3 * t3 - 5 * t2 + 2) * 0.5, (-3 * t3 + 4 * t2 + t) * 0.5, (t3 - t2) * 0.5
+end
+
+--[[ Texture bombing (2026-11-30). The 256-texel textures repeated every 1 km, which measured as 0.67 autocorrelation at
+  that shift in the surface detail. This builds a BIG_TILE x BIG_TILE texture from a small tileable one: the big texture
+  is cut into cells of BOMB_CELL texels, each cell reads the small texture at its own random (integer) offset, and in a
+  band of BOMB_BAND of a cell either side of a cell border the neighbouring cells blend with smoothstep weights,
+  divided by the root of the summed squared weights so the blend keeps the texture's contrast. The cells wrap, so the
+  big texture is tileable too. Built once per map (1 M texels); the map then reads it with a plain lookup as before. ]]
+function M.bombed(t, size, seed, ctx)
+	local BT, C, B = M.BIG_TILE, M.BOMB_CELL, M.BOMB_BAND
+	local n = BT / C
+	local r = noise.rng(seed)
+	local ox, oy = {}, {}
+	for k = 0, n * n - 1 do
+		ox[k], oy[k] = floor(r:next() * size), floor(r:next() * size)
+	end
+	-- per coordinate: the first cell and the weight of the next one
+	local cell, wgt = {}, {}
+	for x = 0, BT - 1 do
+		local u = x / C - 0.5
+		local cu = floor(u)
+		local tw = (u - cu - (0.5 - B)) / (2 * B)
+		local w = tw <= 0 and 0 or (tw >= 1 and 1 or tw * tw * (3 - 2 * tw))
+		cell[x], wgt[x] = cu % n, w
+	end
+	local big = {}
+	for y = 0, BT - 1 do
+		local cy0, wy = cell[y], wgt[y]
+		local cy1 = (cy0 + 1) % n
+		for x = 0, BT - 1 do
+			local cx0, wx = cell[x], wgt[x]
+			local cx1 = (cx0 + 1) % n
+			local s, q = 0, 0
+			for dy = 0, 1 do
+				local w1 = dy == 0 and 1 - wy or wy
+				if w1 > 0 then
+					local cy = dy == 0 and cy0 or cy1
+					for dx = 0, 1 do
+						local w = w1 * (dx == 0 and 1 - wx or wx)
+						if w > 0 then
+							local k = cy * n + (dx == 0 and cx0 or cx1)
+							s = s + w * t[((y + oy[k]) % size) * size + (x + ox[k]) % size + 1]
+							q = q + w * w
+						end
+					end
+				end
+			end
+			big[y * BT + x + 1] = s / sqrt(q)
+		end
+		if ctx and y % 16 == 0 then ctx.tick() end
+	end
+	return big
 end
 
 -- rough: coarse detail factor 0..1 (landform.lua: hill country and steep ground; 0 on plains and pass floors)
@@ -103,13 +158,15 @@ function M.upsample(hc, g, Wf, Hf, kind, settings, preset, seed, ctx, rough)
 		if ctx then ctx.tick() end
 	end
 
-	local T = M.TILE
-	local t1 = noise.tile(noise.derive(seed, "detail1"), T, 64, 5, 0.55, ctx)
-	local t2 = noise.tile(noise.derive(seed, "detail2"), T, 32, 4, 0.5, ctx)
+	local t1 = M.bombed(noise.tile(noise.derive(seed, "detail1"), M.TILE, 64, 5, 0.55, ctx), M.TILE,
+		noise.derive(seed, "detailcells1"), ctx)
+	local t2 = M.bombed(noise.tile(noise.derive(seed, "detail2"), M.TILE, 32, 4, 0.5, ctx), M.TILE,
+		noise.derive(seed, "detailcells2"), ctx)
+	local T = M.BIG_TILE
 	local i1, i2, sqCol = {}, {}, {}
 	for i = 0, Wf - 1 do
 		i1[i] = i % T + 1
-		i2[i] = floor(i * 0.75) % T + 1 -- second texture at 4/3 scale: combined repeat ~4 km
+		i2[i] = floor(i * 0.75) % T + 1 -- second texture at 4/3 scale: combined repeat ~16 km
 		sqCol[i] = min(col0[i], wc - 2) + 1
 	end
 	local amp = M.DETAIL_AMP[settings.relief] * min(1.5, preset.relief) * (settings.tune and settings.tune.detail or 1)
