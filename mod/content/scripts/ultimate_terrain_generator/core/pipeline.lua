@@ -16,7 +16,8 @@ USE
                        shapes.TYPES[id].side.seaChoice, Great River Valley; ignored elsewhere),
                  tune = { key = multiplier } (optional; Advanced settings, 1 = as designed; M.TUNE lists them) }
     map      = { sizeX, sizeY }  map size in metres (the heightmap has sizeX / 4 + 1 nodes per row)
-    hooks    = { tick = function() end (called often; may yield), stage = function(name) end }
+    hooks    = { tick = function() end (called often; may yield), stage = function(name) end,
+                 note = function(text) end (what runs now, for the player), progress = function(share) end }
   result = { heights (flat array, index j * w + i + 1, metres, as GameMap.heightmap), w, h,
              report (report.lua), paths (river courses), lakes, corridors (pass routes, passes.lua),
              strait, lanes (Sea Strait: its axis every 25 m with half-width and narrows indices; the carved lane),
@@ -62,18 +63,20 @@ M.MIN_RIVER = 1500              -- m: shorter leaf rivers are dropped (a map typ
 M.MAX_COARSE = 300000           -- coarse nodes: the cell is the smallest of 16, 32, 64 m within this
 M.PIT_DEPTH = 0.5               -- organisation-field units: shallower pits are not lake sites
 -- Advanced settings (run 5: the owner asked for more control than presets): multipliers on the designed values,
--- 1 = as designed, clamped to 0 .. max. Order = Studio order.
+-- 1 = as designed, clamped to 0 .. max. Order = Studio order; group = the Studio's heading above the slider; needs = the
+-- preset key the slider's effect needs (shapes TYPES[].preset): the Studio hides it on map types without that key.
 M.TUNE = {
-	{ key = "height", max = 2 },     -- overall height: the Relief target (landform.RELIEF_P99), hills included
-	{ key = "hills", max = 2 },      -- share of the land that is hill country (landform.HILL_COVER)
-	{ key = "hillHeight", max = 2 }, -- height of the hills (landform.HILL_AMP)
-	{ key = "detail", max = 2 },     -- surface detail on hills and slopes (detail.DETAIL_AMP)
-	{ key = "gullies", max = 2 },    -- erosion: spurs and gullies down the slopes (gullies.K1, K2)
-	{ key = "coast", max = 2 },      -- coast roughness (shapes.COAST_RAG)
-	{ key = "rivers", max = 2 },     -- number of rivers (divides the drained area a river needs)
-	{ key = "lakes", max = 3 },      -- number of lakes (landform.LAKES_PER_WATER)
-	{ key = "meander", max = 2 },    -- how strongly rivers wind
-	{ key = "valley", max = 2 },     -- width of river valleys and floodplains
+	{ key = "height", max = 2, group = "Landscape" },     -- overall height: the Relief target (landform.RELIEF_P99), hills included
+	{ key = "hills", max = 2, group = "Landscape" },      -- share of the land that is hill country (landform.HILL_COVER)
+	{ key = "hillHeight", max = 2, group = "Landscape" }, -- height of the hills (landform.HILL_AMP)
+	{ key = "detail", max = 2, group = "Landscape" },     -- surface detail on hills and slopes (detail.DETAIL_AMP)
+	{ key = "gullies", max = 2, group = "Rock and erosion" },    -- erosion: spurs and gullies down the slopes (gullies.K1, K2)
+	{ key = "passCount", max = 2.5, count = 2, group = "Passes", needs = "passes" }, -- number of passes: 2 x this (1 .. 5; the Studio shows the count)
+	{ key = "coast", max = 2, group = "Water and coast" },      -- coast roughness (shapes.COAST_RAG)
+	{ key = "rivers", max = 2, group = "Water and coast" },     -- number of rivers (divides the drained area a river needs)
+	{ key = "lakes", max = 3, group = "Water and coast" },      -- number of lakes (landform.LAKES_PER_WATER)
+	{ key = "meander", max = 2, group = "Water and coast" },    -- how strongly rivers wind
+	{ key = "valley", max = 2, group = "Water and coast" },     -- width of river valleys and floodplains
 }
 
 function M.normalise(settings)
@@ -117,7 +120,9 @@ end
 
 function M.run(settings, map, hooks)
 	hooks = hooks or {}
-	local ctx = { tick = hooks.tick or function() end }
+	-- ctx.note: what runs now, in words for the player (the Studio's status line); ctx.progress: share done of a long step
+	local ctx = { tick = hooks.tick or function() end, note = hooks.note or function() end,
+		progress = hooks.progress or function() end }
 	local s = M.normalise(settings)
 	local g, Wf, Hf = M.coarseGrid(map.sizeX, map.sizeY)
 	local timings = {}
@@ -129,9 +134,11 @@ function M.run(settings, map, hooks)
 		if hooks.stage then hooks.stage(name) end
 	end
 
+	ctx.note("Raising the mountains")
 	local shape = shapes.build(s.mapType, g, s.seed, ctx, s.tune, s.side, s.sea)
 	stage("shape")
 
+	ctx.note("Finding where the water flows")
 	local f = hydrology.flood(shape.B, g, shape.sea, shape.outlets, ctx)
 	local A = hydrology.accumulate(f, g, shape.inflows)
 	local deps = hydrology.depressions(f, shape.B, g, M.PIT_DEPTH)
@@ -141,18 +148,22 @@ function M.run(settings, map, hooks)
 	local rv, water = hydrology.rivers(f, A, g, aWater, shape.preset.minRiver or M.MIN_RIVER)
 	stage("drainage")
 
+	ctx.note("Laying out the rivers")
 	local paths, shipTo, fpNode = rivers.build({ f = f, A = A, rivers = rv, aWater = aWater }, g, shape,
 		{ ships = s.ships, meander = shape.preset.meander * s.tune.meander, seed = s.seed }, ctx)
 	stage("rivers")
 
+	ctx.note("Shaping hills and valleys")
 	local lf = landform.build(shape, { f = f, A = A, water = water, depressions = deps }, paths, fpNode, g, s, ctx)
 	-- ship channels run on to water as deep as themselves; oxbow lakes need the final floodplains (both carved later)
 	rivers.extendMouths(paths, lf.h, lf.kind, g, detail.SHIP_BED)
 	for _, p in ipairs(rivers.oxbows(paths, lf.h, lf.kind, g, s)) do paths[#paths + 1] = p end
 	stage("landform")
 
+	ctx.note("Adding surface detail and gullies")
 	local H = detail.upsample(lf.h, g, Wf, Hf, lf.kind, s, shape.preset, s.seed, ctx, lf.rough)
 	stage("detail")
+	ctx.note("Cutting the river beds")
 	detail.carve(H, Wf, Hf, paths, ctx)
 	-- Sea Strait: the shipping lane where the strait is narrow (shapes.lua out.lanes; not a river, so not in paths): ships
 	-- always pass end to end, whatever the coarse cell does to a throat
@@ -160,6 +171,7 @@ function M.run(settings, map, hooks)
 	stage("carve")
 
 	-- (shape.strait: the strait's axis, Sea Strait only; the report measures its crossings along it)
+	ctx.note("Measuring the map")
 	local rep = report.build(H, Wf, Hf, paths, lf.lakes, ctx, lf.corridors,
 		{ g = g, kind = lf.kind, strait = shape.strait })
 	-- what the settings asked for, so the report can say when the map could not give it (offline settings test 2026-10-08:
@@ -187,6 +199,8 @@ function M.job(settings, map, hooks)
 				job.stage = name
 				if hooks.stage then hooks.stage(name) end
 			end,
+			note = function(text) job.note, job.progress = text, nil end,
+			progress = function(share) job.progress = share end,
 			tick = function()
 				if clock() > deadline then coroutine.yield() end
 			end,

@@ -12,6 +12,7 @@ pause the work (pipeline.job).
 
 WHAT IS HERE
   M.new(n, value)                       array of n copies of value
+  M.smoothstep(a, b, x)                 0 below a, 1 above b, smooth (3t^2 - 2t^3) between
   M.blur(a, w, h, radius, keep, ctx)    separable box blur in place; keep(k) -> true leaves node k unchanged
   M.percentile(a, w, h, p, include)     p-quantile (0..1) of the nodes where include(k) is true
   M.sample(a, w, h, cell, x, y)         bilinear value at local position (x, y) metres, clamped to the grid
@@ -31,6 +32,12 @@ function M.new(n, value)
 	local a = {}
 	for k = 1, n do a[k] = value end
 	return a
+end
+
+function M.smoothstep(a, b, x)
+	local t = (x - a) / (b - a)
+	if t <= 0 then return 0 elseif t >= 1 then return 1 end
+	return t * t * (3 - 2 * t)
 end
 
 -- Box blur of radius r (window 2r + 1) along x, then along y; edges use the nodes that exist.
