@@ -40,6 +40,7 @@ OUTPUT: { h = coarse heights, kind = {0 land, 1 sea, 2 lake, 3 estuary}, lakes =
 ]]
 
 local grid = require "ultimate_terrain_generator::/scripts/ultimate_terrain_generator/core/grid.lua"
+local glaciers = require "ultimate_terrain_generator::/scripts/ultimate_terrain_generator/core/glacier.lua"
 local hydrology = require "ultimate_terrain_generator::/scripts/ultimate_terrain_generator/core/hydrology.lua"
 local noise = require "ultimate_terrain_generator::/scripts/ultimate_terrain_generator/core/noise.lua"
 local passes = require "ultimate_terrain_generator::/scripts/ultimate_terrain_generator/core/passes.lua"
@@ -124,11 +125,7 @@ M.RELIEF_BEND = { 0, 0.37, 0.55, 0.5, 0 }
 M.PLAIN_RISE = 2.5
 M.STRAIT_BLUFF_AT = 100
 
-local function smoothstep(a, b, x)
-	local t = (x - a) / (b - a)
-	if t <= 0 then return 0 elseif t >= 1 then return 1 end
-	return t * t * (3 - 2 * t)
-end
+local smoothstep = grid.smoothstep
 
 local function terrace(r)
 	local L = M.TERRACES
@@ -392,6 +389,22 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 		end
 	end
 	slopeLimit(1)
+
+	-- 3d. glaciers (preset.glacier x tune.glacier; 0 = none). Ice-age glaciers widen the mountain valleys into troughs:
+	--     only removes rock, never adds. Snow gathers above an ice-age snow line (GLACIER_ELA of the land's height
+	--     span) and melts below it; the ice flows down the drainage tree, so every channel node carries an ice flux Q
+	--     (m^2 of net accumulation area upstream). Where Q > 0 the valley gets a flat floor at the channel's height,
+	--     half as wide as GLACIER_FLOOR x sqrt(Q / 1 km^2), and steep walls rising from it (slope GLACIER_WALL at the
+	--     edge of a wall zone 1.5 floor half-widths wide, steeper beyond) until they meet the old surface. Cirques and
+	--     sharp ridges come by themselves: a glacier's head is a floor with walls all round, and where the walls of two
+	--     neighbouring glaciers meet, only a narrow ridge of the old surface is left. The floor never sinks below the
+	--     channel, so no hollow is made (no puddles); lakes, river valleys and passes are built after this.
+	local ice -- per node 0..1: how much a glacier shaped it (for later steps)
+	local glacier = (preset.glacier or 0) * (tune.glacier or 1)
+	if glacier > 0 then
+		if ctx and ctx.note then ctx.note("Grinding out the glacier troughs") end
+		ice = glaciers.carve(H, g, sea, water, channel, order, recv, glacier, ctx)
+	end
 
 	-- 3c. strait banks (Sea Strait only: shape.plain / shape.bluff, shapes.lua; DESIGN 23), measured from the coast
 	--     (coastDist; the water line lies about half a cell beyond the last land node). The shore plain is a cap, like a
@@ -963,13 +976,17 @@ function M.build(shape, hydro, paths, fpNode, g, settings, ctx)
 				local sl = sqrt(gx * gx + gy * gy) * 0.5
 				local r = max(rough[k], smoothstep(0.04, 0.2, sl))
 				if calm then r = r * calm[k] end
+				if ice then r = max(r * (1 - ice[k]), glaciers.FLOOR_ROUGH * ice[k]) end
+				-- trough floors keep some surface detail (moraine, polished humps): left glassy smooth they showed the
+				-- game's tiled rock texture over large areas (owner, 2026-11-30)
+				if ice and calm then r = r * calm[k] end -- pass floors stay smooth
 				rough[k] = r
 			else
 				rough[k] = 0
 			end
 		end
 	end
-	return { h = H, kind = kind, lakes = lakes, corridors = corridors, rough = rough, sLimit = sLimit, reliefScale = s,
+	return { h = H, kind = kind, lakes = lakes, corridors = corridors, rough = rough, sLimit = sLimit, reliefScale = s, ice = ice,
 		lakesWanted = want }
 end
 
