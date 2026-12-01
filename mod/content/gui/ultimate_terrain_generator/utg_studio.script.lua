@@ -1733,26 +1733,31 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 	end, "secondary", (not busy) and S.undoMap ~= nil)
 
 	-- debug tools (built as a list: a nil inside a table constructor would cut off the buttons after it); the test set
-	-- is this mod's generator's own standard, so it is not offered for a game generator
-	local debugRow = {
-		label("Debug", "utg-label-small"),
-		button("Export", function() guarded("Export", function() exportMap(setStatus) end, setStatus) end,
-			"secondary", not S.busy and S.batch == nil),
-	}
-	if isUtg then
-		debugRow[#debugRow + 1] = button(S.batch ~= nil and "Stop test set" or "Test set", function()
-			guarded("Test set", function() toggleTestSet(setStatus) end, setStatus)
-		end, "secondary", S.batch ~= nil or not busy)
+	-- is this mod's generator's own standard, so it is not offered for a game generator. Built only when the row is
+	-- shown: elements built but never attached make react log "Preserved props id ... recipe was called but not
+	-- attached to the tree" on every render (several lines per frame while generating)
+	local function buildDebugRow()
+		local debugRow = {
+			label("Debug", "utg-label-small"),
+			button("Export", function() guarded("Export", function() exportMap(setStatus) end, setStatus) end,
+				"secondary", not S.busy and S.batch == nil),
+		}
+		if isUtg then
+			debugRow[#debugRow + 1] = button(S.batch ~= nil and "Stop test set" or "Test set", function()
+				guarded("Test set", function() toggleTestSet(setStatus) end, setStatus)
+			end, "secondary", S.batch ~= nil or not busy)
+		end
+		if isUtg and hasFinish then
+			debugRow[#debugRow + 1] = button("Run test", function()
+				guarded("Run test", function() startAutoTest(setStatus) end, setStatus)
+			end, "secondary", not busy,
+				T("Previews, applies, exports the finished map and the world, and saves the log, all by itself."))
+		end
+		debugRow[#debugRow + 1] = button("Save log", function()
+			guarded("Save log", function() saveLog(setStatus) end, setStatus)
+		end, "secondary")
+		return debugRow
 	end
-	if isUtg and hasFinish then
-		debugRow[#debugRow + 1] = button("Run test", function()
-			guarded("Run test", function() startAutoTest(setStatus) end, setStatus)
-		end, "secondary", not busy,
-			T("Previews, applies, exports the finished map and the world, and saves the log, all by itself."))
-	end
-	debugRow[#debugRow + 1] = button("Save log", function()
-		guarded("Save log", function() saveLog(setStatus) end, setStatus)
-	end, "secondary")
 
 	local left = styled("utg-left", V, {
 		builtin.TabWidget{
@@ -1764,7 +1769,7 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 		help(stale or "", "utg-note"),
 		help(statusState:old(), "utg-status"),
 		styled("utg-buttons", H, actions),
-		debugTools() and styled("utg-buttons", H, debugRow) or hbox({}),
+		debugTools() and styled("utg-buttons", H, buildDebugRow()) or hbox({}),
 	})
 
 	-- the preview pane fills the rest of the window; the map appears in it on Preview
