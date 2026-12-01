@@ -50,11 +50,7 @@ local M = {}
 
 local exp, abs, sin, pi, floor, max, min = math.exp, math.abs, math.sin, math.pi, math.floor, math.max, math.min
 
-local function smoothstep(a, b, x)
-	local t = (x - a) / (b - a)
-	if t <= 0 then return 0 elseif t >= 1 then return 1 end
-	return t * t * (3 - 2 * t)
-end
+local smoothstep = grid.smoothstep
 
 -- 1D noise memoised per metre: coastlines and valley axes depend on one coordinate only.
 local function curve(f, wavelength, octaves)
