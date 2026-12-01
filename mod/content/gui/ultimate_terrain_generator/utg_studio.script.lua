@@ -551,8 +551,10 @@ local function stepGenerate()
 	if job == nil then return nil end
 	local done = job:step(FRAME_BUDGET)
 	if not done then
-		return string.format(T("Generating... %s (%.0f s)"), job.stage and (T("after") .. " " .. job.stage) or T("starting"),
-			clock() - S.jobT0)
+		-- what the pipeline is doing now (pipeline ctx.note), with the share done where a step reports it
+		local what = job.note and T(job.note) or T("starting")
+		if job.progress then what = string.format("%s %d %%", what, math.floor(100 * job.progress + 0.5)) end
+		return string.format(T("Generating... %s (%.0f s)"), what, clock() - S.jobT0)
 	end
 	if job.error then
 		S.job = nil
@@ -1630,6 +1632,15 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 			local list = own[key] and typeNames or sideNames
 			list[#list + 1] = T(TUNE_LABELS[key] or key)
 		end
+		-- sliders whose effect the map type does not have (pipeline.TUNE needs: a preset key)
+		local preset = (shapes.TYPES[mapType.id] or {}).preset or {}
+		for _, e in ipairs(pipeline.TUNE) do
+			local v = e.needs and preset[e.needs]
+			if e.needs and not inactive[e.key] and (not v or v == 0) then
+				inactive[e.key] = true
+				typeNames[#typeNames + 1] = T(TUNE_LABELS[e.key] or e.key)
+			end
+		end
 		if #typeNames > 0 then
 			items[#items + 1] = help(string.format("%s %s", T("No effect on this map type:"), table.concat(typeNames, ", ")),
 				"utg-note")
@@ -1638,8 +1649,16 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 			items[#items + 1] = help(string.format("%s %s", T("No effect without sea:"), table.concat(sideNames, ", ")),
 				"utg-note")
 		end
+		-- grouped under headings (pipeline.TUNE group); sliders without effect on this map type are left out (the notes
+		-- above name them), so the page shows only what changes this map
+		local lastGroup
 		for _, e in ipairs(pipeline.TUNE) do
-			local key = e.key
+		local key = e.key
+		if not inactive[key] then
+			if e.group and e.group ~= lastGroup then
+				items[#items + 1] = help(e.group, "utg-group")
+				lastGroup = e.group
+			end
 			local maxPct = math.floor(e.max * 100)
 			-- the slider's tooltip on its name and on the slider itself (REVIEW B2; the base game puts tooltips on sliders
 			-- too: gui/music_player/music_player.tl)
@@ -1652,8 +1671,9 @@ local StudioPanel = react.RegisterRecipe("UtgStudioPanel", function(params)
 				builtin.Slider{ meta = { class = "utg-slider", tooltip = tip }, min = 0, max = maxPct, step = 5, pageStep = 25,
 					value = st.tune[key], onValueChange = function(v) st.tune[key] = v; changed() end },
 				builtin.TextView{ meta = { class = "utg-value, font-scale-body" },
-					text = inactive[key] and "-" or string.format("%d %%", st.tune[key]) },
+					text = string.format("%d %%", st.tune[key]) },
 			})
+		end
 		end
 		items[#items + 1] = help("Lakes need natural basins: above 100 % there may be no more.")
 		items[#items + 1] = styled("utg-buttons", H, {
