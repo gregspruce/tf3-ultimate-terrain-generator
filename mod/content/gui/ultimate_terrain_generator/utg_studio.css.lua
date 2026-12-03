@@ -96,6 +96,7 @@ function data()
 	a("!utg-help", { textAutoWrap = true })
 	a("!utg-desc", { textAutoWrap = true })
 	a("!utg-note", { textAutoWrap = true, color = accent })
+	a("!utg-group", { textAutoWrap = true, padding = { 10, 0, 2, 0 }, color = accent }) -- slider group heading
 	a("!utg-status", { textAutoWrap = true, minSize = { 0, 44 } })
 
 	-- medium sizes without a text-size class first (fallback), then one set per text size
@@ -108,7 +109,7 @@ function data()
 		a(f .. "!utg-combo", { size = { s.combo, -1 } })
 		a(f .. "!utg-combo-wide", { size = { s.text - s.label - 10, -1 } }) -- generator names are long
 		a(f .. "!utg-seed", { size = { s.seed, -1 } })
-		for _, cls in ipairs({ "!utg-help", "!utg-desc", "!utg-note", "!utg-status" }) do
+		for _, cls in ipairs({ "!utg-help", "!utg-desc", "!utg-note", "!utg-status", "!utg-group" }) do
 			a(f .. cls, { maxSize = { s.text, -1 } })
 		end
 	end
